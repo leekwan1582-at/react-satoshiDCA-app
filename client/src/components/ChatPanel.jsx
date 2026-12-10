@@ -24,7 +24,7 @@ export default function ChatPanel({ messages, loading, onSendMessage }) {
         <span className="fw-semibold">
           <i className="bi bi-chat-dots text-primary me-2"></i>AI Strategy Assistant
         </span>
-        <span className="badge text-bg-light border text-body-secondary">Tool Calling</span>
+        <span className="badge border text-body-secondary">Tool Calling</span>
       </div>
 
       <div className="card-body overflow-auto flex-grow-1" style={{ minHeight: '320px', flexBasis: 0 }}>

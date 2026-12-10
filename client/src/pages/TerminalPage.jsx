@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useAtom } from 'jotai';
 import api from '../services/api.js';
+import { getErrorMessage } from '../services/errorMessage.js';
 import {
   activeResultAtom,
   chatHistoryAtom,
   datasetMetaAtom,
   rollingResultsAtom,
+  tokenAtom,
 } from '../atoms/index.js';
 import ChatPanel from '../components/ChatPanel.jsx';
 import ParamBar from '../components/ParamBar.jsx';
@@ -22,6 +24,7 @@ export default function TerminalPage() {
   const [activeResult, setActiveResult] = useAtom(activeResultAtom);
   const [rollingResults, setRollingResults] = useAtom(rollingResultsAtom);
   const [chatHistory, setChatHistory] = useAtom(chatHistoryAtom);
+  const [token] = useAtom(tokenAtom);
   const [, setDatasetMeta] = useAtom(datasetMetaAtom);
 
   const [activeTab, setActiveTab] = useState('equity');
@@ -35,7 +38,7 @@ export default function TerminalPage() {
 
   useEffect(() => {
     let ignore = false;
-    async function init() {
+    (async () => {
       try {
         const [metaRes, riskRes] = await Promise.all([
           api.get('/candles/meta'),
@@ -45,37 +48,68 @@ export default function TerminalPage() {
           setDatasetMeta(metaRes.data);
           if (riskRes.data?.insights) setRiskInsights(riskRes.data.insights);
         }
-      } catch {
-        // Non-fatal if DB is offline
+      } catch (err) {
+        console.warn('Failed to load dataset metadata / risk insights:', err?.message || err);
       }
-
-      if (!activeResult) {
-        try {
-          setLoadingBacktest(true);
-          const runRes = await api.post('/backtests/run', {
-            mode: 'single',
-            amount: 500,
-            freq: 'MS',
-            startDate: '2020-01-01',
-            endDate: '2024-12-31',
-          });
-          if (!ignore && runRes.data?.result) {
-            setActiveResult(runRes.data.result);
-          }
-        } catch (err) {
-          if (!ignore) {
-            setErrorMsg(err.response?.data?.error || 'Could not load initial backtest.');
-          }
-        } finally {
-          if (!ignore) setLoadingBacktest(false);
-        }
-      }
-    }
-    init();
+    })();
     return () => {
       ignore = true;
     };
-  }, [activeResult, setActiveResult, setDatasetMeta]);
+  }, [setDatasetMeta]);
+
+  useEffect(() => {
+    if (activeResult) return undefined;
+    let ignore = false;
+    (async () => {
+      try {
+        setLoadingBacktest(true);
+        const runRes = await api.post('/backtests/run', {
+          mode: 'single',
+          amount: 500,
+          freq: 'MS',
+          startDate: '2020-01-01',
+          endDate: '2024-12-31',
+        });
+        if (!ignore && runRes.data?.result) {
+          setActiveResult(runRes.data.result);
+        }
+      } catch (err) {
+        if (!ignore) {
+          setErrorMsg(getErrorMessage(err, 'Could not load initial backtest.'));
+        }
+      } finally {
+        if (!ignore) setLoadingBacktest(false);
+      }
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, [activeResult, setActiveResult]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let ignore = false;
+    (async () => {
+      try {
+        const { data } = await api.get('/chat/history');
+        if (ignore || !Array.isArray(data.messages) || data.messages.length === 0) return;
+        const historyMsgs = data.messages.map((m) => ({
+          id: `h-${m.id}`,
+          role: m.role,
+          content: m.content,
+        }));
+        setChatHistory((prev) => {
+          const seeded = prev.filter((m) => m.id === 'welcome');
+          return [...seeded, ...historyMsgs];
+        });
+      } catch (err) {
+        console.warn('Failed to hydrate chat history:', err?.message || err);
+      }
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, [token, setChatHistory]);
 
   const handleRunBacktest = async (params) => {
     setErrorMsg('');
@@ -92,7 +126,7 @@ export default function TerminalPage() {
         setRollingResults(null);
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.error || 'Backtest failed.');
+      setErrorMsg(getErrorMessage(err, 'Backtest failed.'));
     } finally {
       setLoadingBacktest(false);
     }
@@ -119,7 +153,7 @@ export default function TerminalPage() {
         setActiveTab('rolling');
       }
     } catch (err) {
-      const msg = err.response?.data?.error || 'Chat request failed.';
+      const msg = getErrorMessage(err, 'Chat request failed.');
       setChatHistory((prev) => [
         ...prev,
         { id: `e-${Date.now()}`, role: 'assistant', content: `Error: ${msg}` },
@@ -144,7 +178,7 @@ export default function TerminalPage() {
       const { data } = await api.post('/chat/analyze', { result: activeResult });
       setAnalysisData(data);
     } catch (err) {
-      setAnalysisError(err.response?.data?.error || 'Failed to generate AI analysis.');
+      setAnalysisError(getErrorMessage(err, 'Failed to generate AI analysis.'));
     } finally {
       setLoadingAnalysis(false);
     }

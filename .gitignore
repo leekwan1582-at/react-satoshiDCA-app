@@ -2,6 +2,7 @@ node_modules/
 .env
 client/dist/
 output/
+logs/
 *.log
 *.zip
 .DS_Store

@@ -1,8 +1,17 @@
 import { Router } from 'express';
 import * as aiService from '../services/aiService.js';
-import { optionalJWT } from '../middleware/auth.js';
+import { optionalJWT, authenticateWithJWT } from '../middleware/auth.js';
 
 const router = Router();
+
+router.get('/history', authenticateWithJWT, async (req, res, next) => {
+  try {
+    const messages = await aiService.getChatHistory(req.userId);
+    res.json({ messages });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.post('/', optionalJWT, async (req, res, next) => {
   try {

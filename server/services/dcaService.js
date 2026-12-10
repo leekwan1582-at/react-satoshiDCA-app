@@ -1,5 +1,6 @@
 import * as candleRepo from '../data/candleRepo.js';
 import * as backtestRepo from '../data/backtestRepo.js';
+import logger from '../config/logger.js';
 
 /**
  * Convert '3y' -> 36 (months), '6m' -> 6 (months).
@@ -544,7 +545,12 @@ export async function executeSingleBacktest({
   }
 
   if (userId) {
-    result.id = await backtestRepo.saveBacktestWithMessages({ userId, run: result });
+    try {
+      result.id = await backtestRepo.saveBacktestWithMessages({ userId, run: result });
+    } catch (err) {
+      // Persisting history is best-effort; never discard a computed result.
+      logger.error({ err }, 'Failed to persist backtest run');
+    }
   }
   return result;
 }
@@ -576,10 +582,15 @@ export async function executeRollingBacktest({
 
   if (userId && rolling.windows.length > 0) {
     const latest = rolling.windows[rolling.windows.length - 1];
-    await backtestRepo.saveBacktestWithMessages({
-      userId,
-      run: { ...latest, mode: 'rolling' },
-    });
+    try {
+      await backtestRepo.saveBacktestWithMessages({
+        userId,
+        run: { ...latest, mode: 'rolling' },
+      });
+    } catch (err) {
+      // Persisting history is best-effort; never discard computed windows.
+      logger.error({ err }, 'Failed to persist rolling backtest run');
+    }
   }
   return rolling;
 }
