@@ -1,15 +1,11 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { loadEnv } from '../config/env.js';
+import { loadEnv, getJwtSecret } from '../config/env.js';
 import * as userRepo from '../data/userRepo.js';
 
 loadEnv();
 
 const SALT_ROUNDS = 10;
-
-function getJwtSecret() {
-  return process.env.JWT_SECRET || 'dev_satoshidca_secret_change_me';
-}
 
 function signToken(userId) {
   return jwt.sign({ userId }, getJwtSecret(), {
