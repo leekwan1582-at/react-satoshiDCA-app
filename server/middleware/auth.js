@@ -1,11 +1,7 @@
 import jwt from 'jsonwebtoken';
-import { loadEnv } from '../config/env.js';
+import { loadEnv, getJwtSecret } from '../config/env.js';
 
 loadEnv();
-
-function getJwtSecret() {
-  return process.env.JWT_SECRET || 'dev_satoshidca_secret_change_me';
-}
 
 export function authenticateWithJWT(req, res, next) {
   const header = req.headers.authorization || '';

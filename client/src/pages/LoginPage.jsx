@@ -4,9 +4,17 @@ import { useAtom } from 'jotai';
 import api from '../services/api.js';
 import { tokenAtom, userAtom } from '../atoms/index.js';
 
+function readSavedEmail() {
+  try {
+    return localStorage.getItem('satoshi_email') || '';
+  } catch {
+    return '';
+  }
+}
+
 export default function LoginPage({ defaultMode = 'login' }) {
   const [isRegister, setIsRegister] = useState(defaultMode === 'register');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(readSavedEmail);
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -26,6 +34,7 @@ export default function LoginPage({ defaultMode = 'login' }) {
       try {
         localStorage.setItem('satoshi_jwt', data.token);
         localStorage.setItem('satoshi_user', JSON.stringify(data.user));
+        localStorage.setItem('satoshi_email', data.user?.email || email);
       } catch {
         // Ignore storage errors
       }
@@ -54,7 +63,15 @@ export default function LoginPage({ defaultMode = 'login' }) {
               type="email"
               className="form-control"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setEmail(next);
+                try {
+                  localStorage.setItem('satoshi_email', next);
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
               required
             />
           </div>

@@ -76,7 +76,7 @@ export default function Navbar() {
             className={`btn btn-sm ${location === '/' ? 'btn-primary' : 'btn-outline-secondary'}`}
             href="/"
           >
-            <i className="bi bi-terminal me-1"></i>Terminal
+            <i className="bi bi-terminal me-1"></i>Dashboard
           </Link>
           <Link
             className={`btn btn-sm ${location === '/history' ? 'btn-primary' : 'btn-outline-secondary'}`}
