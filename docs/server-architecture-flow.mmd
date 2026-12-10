@@ -1,0 +1,98 @@
+flowchart LR
+
+subgraph 0["server"]
+subgraph 1["config"]
+2["db.js"]
+3["env.js"]
+end
+subgraph 4["data"]
+5["backtestRepo.js"]
+6["candleRepo.js"]
+7["userRepo.js"]
+end
+subgraph 8["middleware"]
+9["auth.js"]
+end
+subgraph A["node_modules"]
+subgraph B["@google"]
+subgraph C["genai"]
+subgraph D["dist"]
+subgraph E["node"]
+F["index.mjs"]
+end
+end
+end
+end
+subgraph G["bcryptjs"]
+H["index.js"]
+end
+subgraph I["cors"]
+subgraph J["lib"]
+K["index.js"]
+end
+end
+subgraph L["dotenv"]
+subgraph M["lib"]
+N["main.js"]
+end
+end
+subgraph O["express"]
+P["index.js"]
+end
+subgraph Q["jsonwebtoken"]
+R["index.js"]
+end
+subgraph S["mysql2"]
+T["promise.js"]
+end
+end
+subgraph U["routes"]
+V["auth.js"]
+W["backtests.js"]
+X["candles.js"]
+Y["chat.js"]
+end
+Z["server.js"]
+subgraph 10["services"]
+11["aiService.js"]
+12["authService.js"]
+13["dcaService.js"]
+end
+end
+2-->3
+2-->T
+3-->N
+5-->2
+6-->2
+7-->2
+9-->3
+9-->R
+V-->9
+V-->12
+V-->P
+W-->9
+W-->13
+W-->P
+X-->13
+X-->P
+Y-->9
+Y-->11
+Y-->P
+Z-->3
+Z-->V
+Z-->W
+Z-->X
+Z-->Y
+Z-->11
+Z-->K
+Z-->P
+11-->3
+11-->5
+11-->13
+11-->F
+12-->3
+12-->7
+12-->H
+12-->R
+13-->5
+13-->6

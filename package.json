@@ -1,0 +1,26 @@
+{
+  "name": "satoshidca",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SatoshiDCA — Full-Stack DCA Backtest Chatbot & Quantitative Simulator",
+  "scripts": {
+    "dev": "concurrently -n \"server,client\" -c \"blue,green\" \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "start": "npm --prefix server start",
+    "test:server": "npm --prefix server test",
+    "test:client": "npm --prefix client run test:run",
+    "test": "npm --prefix server test && npm --prefix client run test:run",
+    "lint": "npm --prefix client run lint",
+    "build": "npm --prefix client run build",
+    "seed": "npm --prefix server run seed",
+    "arch:check": "depcruise client/src server --config .dependency-cruiser.cjs",
+    "arch:graph": "npm run arch:graph:client && npm run arch:graph:server",
+    "arch:graph:client": "depcruise client/src/main.jsx --include-only \"^client/src\" --collapse \"^client/src/(components|hooks|pages|services|atoms)/[^/]+\" --output-type mermaid > docs/architecture-flow.mmd",
+    "arch:graph:server": "depcruise server/server.js --include-only \"^server\" --collapse \"^server/(routes|services|data|middleware|config)/[^/]+\" --output-type mermaid > docs/server-architecture-flow.mmd"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "dependency-cruiser": "^18.9.1"
+  }
+}

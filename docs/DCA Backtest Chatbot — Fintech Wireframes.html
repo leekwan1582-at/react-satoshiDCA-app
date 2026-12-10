@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-mode="wireframe">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DCA Backtest Chatbot — Fintech Wireframes</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-canvas: #f1f5f9;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f8fafc;
+      --bg-muted: #e2e8f0;
+      --border-subtle: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent-primary: #059669;
+      --accent-primary-soft: rgba(5, 150, 105, 0.12);
+      --accent-secondary: #0f172a;
+      --accent-warn: #d97706;
+      --wf-dash: rgba(100, 116, 139, 0.45);
+      --wf-badge-bg: #e2e8f0;
+      --wf-badge-text: #334155;
+      --chart-grid: rgba(148, 163, 184, 0.25);
+    }
+
+    html[data-theme="dark"] {
+      --bg-canvas: #070b14;
+      --bg-surface: #0f172a;
+      --bg-elevated: #162033;
+      --bg-muted: #1e293b;
+      --border-subtle: #24324a;
+      --border-strong: #3b4f70;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent-primary: #10b981;
+      --accent-primary-soft: rgba(16, 185, 129, 0.16);
+      --accent-secondary: #38bdf8;
+      --accent-warn: #f59e0b;
+      --wf-dash: rgba(148, 163, 184, 0.35);
+      --wf-badge-bg: #1e293b;
+      --wf-badge-text: #94a3b8;
+      --chart-grid: rgba(148, 163, 184, 0.14);
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    .surface {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .elevated {
+      background-color: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+    }
+
+    html[data-mode="wireframe"] .wf-box {
+      border: 1.5px dashed var(--wf-dash);
+      background-color: var(--bg-elevated);
+    }
+
+    html[data-mode="fintech"] .wf-box {
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-surface);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+
+    .wf-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background-color: var(--wf-badge-bg);
+      color: var(--wf-badge-text);
+      letter-spacing: 0.02em;
+    }
+
+    html[data-mode="fintech"] .wf-only {
+      display: none;
+    }
+
+    .skeleton-line {
+      background-color: var(--bg-muted);
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Studio Control Bar -->
+  <header class="surface sticky top-0 z-30 px-4 py-2.5 border-b">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: var(--accent-primary-soft); color: var(--accent-primary);">
+          <i data-lucide="layout-template" class="w-4 h-4"></i>
+        </div>
+        <div>
+          <h1 class="text-sm font-bold leading-tight">DCA Backtest Chatbot — Fintech Wireframes</h1>
+          <p class="text-xs" style="color: var(--text-muted);">Structural blueprint &amp; fintech theme preview</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Wireframe / Fintech Mode Toggle -->
+        <div class="elevated rounded-lg p-0.5 inline-flex text-xs">
+          <button id="viewWireframeBtn" type="button" class="px-2.5 py-1 rounded-md font-medium transition">Wireframe</button>
+          <button id="viewFintechBtn" type="button" class="px-2.5 py-1 rounded-md font-medium transition">Fintech UI</button>
+        </div>
+
+        <!-- Desktop / Mobile Viewport Toggle -->
+        <div class="elevated rounded-lg p-0.5 inline-flex text-xs">
+          <button id="vpDesktopBtn" type="button" class="px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 transition">
+            <i data-lucide="monitor" class="w-3.5 h-3.5"></i>
+            <span>Desktop</span>
+          </button>
+          <button id="vpMobileBtn" type="button" class="px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 transition">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+            <span>Mobile</span>
+          </button>
+        </div>
+
+        <!-- Single Theme Toggle Button (System -> Dark -> Light) -->
+        <button id="themeToggleBtn" type="button" title="Cycle theme: System, Dark, Light"
+          class="elevated hover:opacity-90 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition">
+          <i id="themeIcon" data-lucide="monitor" class="w-3.5 h-3.5"></i>
+          <span id="themeLabel">Theme: System</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Wireframe Canvas Container -->
+  <main class="flex-1 p-4 md:p-6 flex justify-center">
+    <div id="frameShell" class="w-full max-w-7xl transition-all duration-300">
+
+      <!-- App Frame -->
+      <div class="surface rounded-2xl shadow-sm overflow-hidden">
+
+        <!-- 1. App Header Wireframe -->
+        <div class="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3" style="border-color: var(--border-subtle);">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs" style="background: var(--accent-primary-soft); color: var(--accent-primary);">
+              <i data-lucide="bot" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold">DCA Backtest Terminal</span>
+                <span class="wf-tag wf-only">HEADER_BRAND</span>
+              </div>
+              <div class="text-xs" style="color: var(--text-muted);">92_dca_backtest.py · BTC/USD Engine</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="elevated text-xs px-2.5 py-1 rounded-md mono" style="color: var(--text-secondary);">
+              BTC/USD · 2015→2026 (4,353 bars)
+            </span>
+            <button id="wfUploadBtn" type="button" class="elevated text-xs font-medium px-2.5 py-1.5 rounded-md inline-flex items-center gap-1.5">
+              <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+              <span>Upload CSV</span>
+            </button>
+            <button id="wfExportBtn" type="button" class="elevated text-xs font-medium px-2.5 py-1.5 rounded-md inline-flex items-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Export CSV / HTML</span>
+            </button>
+            <!-- Single App Theme Toggle inside the wireframed app -->
+            <button id="appThemeBtn" type="button" class="text-xs font-semibold px-2.5 py-1.5 rounded-md inline-flex items-center gap-1.5" style="background: var(--accent-primary-soft); color: var(--accent-primary);">
+              <i id="appThemeIcon" data-lucide="monitor" class="w-3.5 h-3.5"></i>
+              <span id="appThemeLabel">System</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Main Split Workspace -->
+        <div id="workspaceGrid" class="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+          <!-- Left: Backtest Assistant Chatbot -->
+          <section id="chatCol" class="lg:col-span-5 wf-box rounded-xl p-3.5 flex flex-col justify-between min-h-[460px]">
+            <div>
+              <div class="flex items-center justify-between pb-2.5 mb-3 border-b" style="border-color: var(--border-subtle);">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full" style="background: var(--accent-primary);"></span>
+                  <span class="text-xs font-bold uppercase tracking-wider">Backtest Assistant</span>
+                  <span class="wf-tag wf-only">CHAT_PANEL</span>
+                </div>
+                <span class="text-xs" style="color: var(--text-muted);">NL Parser</span>
+              </div>
+
+              <!-- Message Thread -->
+              <div id="wfChatFeed" class="space-y-3 max-h-[290px] overflow-y-auto pr-1">
+                <div class="elevated rounded-xl p-3 text-xs space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="font-semibold" style="color: var(--accent-primary);">BOT · READY</span>
+                    <span class="wf-tag wf-only">WELCOME_CARD</span>
+                  </div>
+                  <p style="color: var(--text-secondary);">Ask for a single run, rolling windows, or metric definitions (Squeeze, Sharpe).</p>
+                </div>
+
+                <div class="flex justify-end">
+                  <div class="rounded-xl px-3 py-2 text-xs font-medium max-w-[85%]" style="background: var(--accent-primary); color: #ffffff;">
+                    Run $500 monthly 2015-01-01 to 2020-01-01
+                  </div>
+                </div>
+
+                <div class="elevated rounded-xl p-3 text-xs space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-semibold">BOT · SINGLE RUN RESULT</span>
+                    <span class="wf-tag wf-only">INLINE_KPI_CARD</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 p-2 rounded-lg" style="background: var(--bg-canvas);">
+                    <div><span style="color: var(--text-muted);">Invested:</span> <strong>$30,500</strong></div>
+                    <div><span style="color: var(--text-muted);">Final:</span> <strong style="color: var(--accent-primary);">$246,395</strong></div>
+                    <div><span style="color: var(--text-muted);">DCA:</span> <strong>+707.85%</strong></div>
+                    <div><span style="color: var(--text-muted);">Sharpe:</span> <strong>1.665</strong></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Quick Prompts & Input -->
+            <div class="pt-3 mt-3 border-t space-y-2.5" style="border-color: var(--border-subtle);">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-medium" style="color: var(--text-muted);">Quick Prompts</span>
+                <span class="wf-tag wf-only">PROMPT_CHIPS</span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" class="wf-chip elevated text-[11px] px-2.5 py-1 rounded-full hover:opacity-80" data-msg="Run rolling 3y window with 1y step">Rolling 3Y</button>
+                <button type="button" class="wf-chip elevated text-[11px] px-2.5 py-1 rounded-full hover:opacity-80" data-msg="Test $250 weekly 2020 to 2025">$250 Weekly</button>
+                <button type="button" class="wf-chip elevated text-[11px] px-2.5 py-1 rounded-full hover:opacity-80" data-msg="Explain Squeeze & Sharpe">Explain Metrics</button>
+              </div>
+              <form id="wfChatForm" class="flex gap-2">
+                <input id="wfChatInput" type="text" placeholder="Type command (e.g. 'Rolling 3y step 6m')..."
+                  class="elevated flex-1 text-xs px-3 py-2 rounded-lg focus:outline-none" />
+                <button type="submit" class="px-3 py-2 rounded-lg text-xs font-semibold text-white" style="background: var(--accent-primary);">
+                  Send
+                </button>
+              </form>
+            </div>
+          </section>
+
+          <!-- Right: Analytics & Simulation Workspace -->
+          <section id="analyticsCol" class="lg:col-span-7 flex flex-col gap-3.5">
+
+            <!-- Parameter Bar -->
+            <div class="wf-box rounded-xl p-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold uppercase tracking-wider">Parameters</span>
+                  <span class="wf-tag wf-only">CONTROL_BAR</span>
+                </div>
+                <div class="elevated rounded-lg p-0.5 inline-flex text-xs">
+                  <button id="wfModeSingle" type="button" class="px-2.5 py-1 rounded-md font-medium">Single Run</button>
+                  <button id="wfModeRolling" type="button" class="px-2.5 py-1 rounded-md font-medium">Rolling</button>
+                </div>
+              </div>
+
+              <div id="wfParamFields" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div class="elevated rounded-lg p-2">
+                  <div style="color: var(--text-muted);">Amount</div>
+                  <div class="font-semibold mono mt-0.5">$500</div>
+                </div>
+                <div class="elevated rounded-lg p-2">
+                  <div style="color: var(--text-muted);">Frequency</div>
+                  <div class="font-semibold mono mt-0.5">MS (Monthly)</div>
+                </div>
+                <div id="wfParam3" class="elevated rounded-lg p-2">
+                  <div style="color: var(--text-muted);">Start Date</div>
+                  <div class="font-semibold mono mt-0.5">2015-01-01</div>
+                </div>
+                <div id="wfParam4" class="elevated rounded-lg p-2">
+                  <div style="color: var(--text-muted);">End Date</div>
+                  <div class="font-semibold mono mt-0.5">2020-01-01</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- KPI Cards -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div class="wf-box rounded-xl p-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px]" style="color: var(--text-muted);">Invested</span>
+                  <span class="wf-tag wf-only">KPI_1</span>
+                </div>
+                <div class="text-base font-bold mono mt-1">$30,500</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">61 contribs</div>
+              </div>
+              <div class="wf-box rounded-xl p-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px]" style="color: var(--text-muted);">Final Value</span>
+                  <span class="wf-tag wf-only">KPI_2</span>
+                </div>
+                <div class="text-base font-bold mono mt-1" style="color: var(--accent-primary);">$246,395</div>
+                <div class="text-[11px]" style="color: var(--accent-primary);">+$215,895</div>
+              </div>
+              <div class="wf-box rounded-xl p-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px]" style="color: var(--text-muted);">Squeeze</span>
+                  <span class="wf-tag wf-only">KPI_3</span>
+                </div>
+                <div class="text-base font-bold mono mt-1" style="color: var(--accent-warn);">-1,290.8%</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">DCA − Lump</div>
+              </div>
+              <div class="wf-box rounded-xl p-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px]" style="color: var(--text-muted);">Sharpe</span>
+                  <span class="wf-tag wf-only">KPI_4</span>
+                </div>
+                <div class="text-base font-bold mono mt-1">1.665</div>
+                <div class="text-[11px]" style="color: var(--text-muted);">Basis $818</div>
+              </div>
+            </div>
+
+            <!-- Tabbed Visualization Area -->
+            <div class="wf-box rounded-xl p-3.5 flex-1 flex flex-col">
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b" style="border-color: var(--border-subtle);">
+                <div class="flex items-center gap-3 text-xs font-semibold">
+                  <button type="button" class="wf-tab pb-1 border-b-2" data-tab="equity">Equity Curve</button>
+                  <button type="button" class="wf-tab pb-1 border-b-2 border-transparent" data-tab="years">Year Breakdown</button>
+                  <button type="button" class="wf-tab pb-1 border-b-2 border-transparent" data-tab="rolling">Rolling Windows</button>
+                </div>
+                <span class="wf-tag wf-only">TAB_VIEWPORT</span>
+              </div>
+
+              <!-- Equity Curve Wireframe -->
+              <div id="wfTabEquity" class="flex-1 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-xs mb-2">
+                  <span style="color: var(--text-secondary);">Portfolio Equity vs. Cumulative Invested</span>
+                  <span class="mono text-[11px]" style="color: var(--text-muted);">2015-01-01 → 2020-01-01</span>
+                </div>
+                <div class="elevated rounded-lg p-3 h-48 relative flex items-end">
+                  <!-- SVG Wireframe Line Chart -->
+                  <svg viewBox="0 0 400 130" class="w-full h-full overflow-visible">
+                    <line x1="0" y1="30" x2="400" y2="30" stroke="var(--chart-grid)" stroke-dasharray="3 3" />
+                    <line x1="0" y1="65" x2="400" y2="65" stroke="var(--chart-grid)" stroke-dasharray="3 3" />
+                    <line x1="0" y1="100" x2="400" y2="100" stroke="var(--chart-grid)" stroke-dasharray="3 3" />
+                    <path d="M 0 118 L 60 114 L 120 105 L 180 75 L 220 22 L 260 68 L 310 92 L 355 44 L 400 58"
+                      fill="none" stroke="var(--accent-primary)" stroke-width="2.5" />
+                    <path d="M 0 120 L 400 98" fill="none" stroke="var(--accent-warn)" stroke-width="1.8" stroke-dasharray="5 4" />
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Year Breakdown Wireframe -->
+              <div id="wfTabYears" class="hidden overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                  <thead>
+                    <tr class="border-b" style="border-color: var(--border-subtle); color: var(--text-muted);">
+                      <th class="py-1.5">Year</th>
+                      <th class="py-1.5 text-right">Invested</th>
+                      <th class="py-1.5 text-right">Value</th>
+                      <th class="py-1.5 text-right">Return</th>
+                      <th class="py-1.5 text-right">Contribs</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y mono" style="border-color: var(--border-subtle);">
+                    <tr><td class="py-2">2015</td><td class="text-right">$6,000</td><td class="text-right">$6,840</td><td class="text-right" style="color: var(--accent-primary);">+14.0%</td><td class="text-right">12</td></tr>
+                    <tr><td class="py-2">2016</td><td class="text-right">$12,000</td><td class="text-right">$21,450</td><td class="text-right" style="color: var(--accent-primary);">+78.8%</td><td class="text-right">12</td></tr>
+                    <tr><td class="py-2">2017</td><td class="text-right">$18,000</td><td class="text-right">$194,200</td><td class="text-right" style="color: var(--accent-primary);">+978.9%</td><td class="text-right">12</td></tr>
+                    <tr><td class="py-2">2018</td><td class="text-right">$24,000</td><td class="text-right">$112,300</td><td class="text-right" style="color: var(--accent-primary);">+367.9%</td><td class="text-right">12</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Rolling Windows Wireframe -->
+              <div id="wfTabRolling" class="hidden overflow-x-auto">
+                <div class="elevated rounded-md px-2.5 py-1.5 mb-2 text-[11px] flex justify-between">
+                  <span>Window: 3y · Step: 1y</span>
+                  <span class="font-semibold" style="color: var(--accent-primary);">DCA beat Lump-Sum: 3/9</span>
+                </div>
+                <table class="w-full text-xs text-left">
+                  <thead>
+                    <tr class="border-b" style="border-color: var(--border-subtle); color: var(--text-muted);">
+                      <th class="py-1.5">Win</th>
+                      <th class="py-1.5">Period</th>
+                      <th class="py-1.5 text-right">DCA%</th>
+                      <th class="py-1.5 text-right">Lump%</th>
+                      <th class="py-1.5 text-right">Squeeze</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y mono" style="border-color: var(--border-subtle);">
+                    <tr><td class="py-2">#1</td><td>2015→2018</td><td class="text-right">+412%</td><td class="text-right">+1,120%</td><td class="text-right" style="color: var(--accent-warn);">-708%</td></tr>
+                    <tr><td class="py-2">#2</td><td>2018→2021</td><td class="text-right">+268%</td><td class="text-right">+184%</td><td class="text-right" style="color: var(--accent-primary);">+84%</td></tr>
+                    <tr><td class="py-2">#3</td><td>2021→2024</td><td class="text-right">+94%</td><td class="text-right">+42%</td><td class="text-right" style="color: var(--accent-primary);">+52%</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+          </section>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    const themeOrder = ['system', 'dark', 'light'];
+    let themeIdx = 0; // starts on system
+    let viewMode = 'wireframe';
+    let viewport = 'desktop';
+    let wfMode = 'single';
+
+    function resolveTheme(mode) {
+      if (mode === 'system') {
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      return mode;
+    }
+
+    function applyTheme() {
+      const mode = themeOrder[themeIdx];
+      const resolved = resolveTheme(mode);
+      document.documentElement.setAttribute('data-theme', resolved);
+
+      const labelMap = { system: 'System', dark: 'Dark', light: 'Light' };
+      const iconMap = { system: 'monitor', dark: 'moon', light: 'sun' };
+
+      document.getElementById('themeLabel').textContent = `Theme: ${labelMap[mode]}`;
+      document.getElementById('appThemeLabel').textContent = labelMap[mode];
+
+      document.getElementById('themeIcon').setAttribute('data-lucide', iconMap[mode]);
+      document.getElementById('appThemeIcon').setAttribute('data-lucide', iconMap[mode]);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function cycleTheme() {
+      themeIdx = (themeIdx + 1) % themeOrder.length;
+      applyTheme();
+    }
+
+    function applyViewMode() {
+      document.documentElement.setAttribute('data-mode', viewMode);
+      const wfBtn = document.getElementById('viewWireframeBtn');
+      const ftBtn = document.getElementById('viewFintechBtn');
+      wfBtn.style.background = viewMode === 'wireframe' ? 'var(--bg-surface)' : 'transparent';
+      ftBtn.style.background = viewMode === 'fintech' ? 'var(--bg-surface)' : 'transparent';
+    }
+
+    function applyViewport() {
+      const shell = document.getElementById('frameShell');
+      const grid = document.getElementById('workspaceGrid');
+      const chatCol = document.getElementById('chatCol');
+      const analyticsCol = document.getElementById('analyticsCol');
+      const dBtn = document.getElementById('vpDesktopBtn');
+      const mBtn = document.getElementById('vpMobileBtn');
+
+      if (viewport === 'mobile') {
+        shell.className = 'w-full max-w-[400px] transition-all duration-300';
+        grid.className = 'p-3 grid grid-cols-1 gap-3';
+        chatCol.className = 'wf-box rounded-xl p-3 flex flex-col justify-between min-h-[380px]';
+        analyticsCol.className = 'flex flex-col gap-3';
+        mBtn.style.background = 'var(--bg-surface)';
+        dBtn.style.background = 'transparent';
+      } else {
+        shell.className = 'w-full max-w-7xl transition-all duration-300';
+        grid.className = 'p-4 grid grid-cols-1 lg:grid-cols-12 gap-4';
+        chatCol.className = 'lg:col-span-5 wf-box rounded-xl p-3.5 flex flex-col justify-between min-h-[460px]';
+        analyticsCol.className = 'lg:col-span-7 flex flex-col gap-3.5';
+        dBtn.style.background = 'var(--bg-surface)';
+        mBtn.style.background = 'transparent';
+      }
+    }
+
+    function switchWfTab(tab) {
+      document.querySelectorAll('.wf-tab').forEach(btn => {
+        const active = btn.dataset.tab === tab;
+        btn.style.borderColor = active ? 'var(--accent-primary)' : 'transparent';
+        btn.style.color = active ? 'var(--text-primary)' : 'var(--text-muted)';
+      });
+      document.getElementById('wfTabEquity').classList.toggle('hidden', tab !== 'equity');
+      document.getElementById('wfTabYears').classList.toggle('hidden', tab !== 'years');
+      document.getElementById('wfTabRolling').classList.toggle('hidden', tab !== 'rolling');
+    }
+
+    function applyWfParamMode() {
+      const sBtn = document.getElementById('wfModeSingle');
+      const rBtn = document.getElementById('wfModeRolling');
+      sBtn.style.background = wfMode === 'single' ? 'var(--bg-surface)' : 'transparent';
+      rBtn.style.background = wfMode === 'rolling' ? 'var(--bg-surface)' : 'transparent';
+
+      const p3 = document.getElementById('wfParam3');
+      const p4 = document.getElementById('wfParam4');
+      if (wfMode === 'rolling') {
+        p3.innerHTML = `<div style="color: var(--text-muted);">Window</div><div class="font-semibold mono mt-0.5">3y</div>`;
+        p4.innerHTML = `<div style="color: var(--text-muted);">Step</div><div class="font-semibold mono mt-0.5">1y</div>`;
+      } else {
+        p3.innerHTML = `<div style="color: var(--text-muted);">Start Date</div><div class="font-semibold mono mt-0.5">2015-01-01</div>`;
+        p4.innerHTML = `<div style="color: var(--text-muted);">End Date</div><div class="font-semibold mono mt-0.5">2020-01-01</div>`;
+      }
+    }
+
+    function addWfChatMsg(text) {
+      const feed = document.getElementById('wfChatFeed');
+      const u = document.createElement('div');
+      u.className = 'flex justify-end';
+      u.innerHTML = `<div class="rounded-xl px-3 py-2 text-xs font-medium max-w-[85%]" style="background: var(--accent-primary); color: #ffffff;">${text.replace(/</g, '&lt;')}</div>`;
+      feed.appendChild(u);
+
+      const b = document.createElement('div');
+      b.className = 'elevated rounded-xl p-3 text-xs';
+      b.innerHTML = `<span class="font-semibold" style="color: var(--accent-primary);">BOT · UPDATED</span> <span style="color: var(--text-secondary);">Simulated wireframe response for "${text.replace(/</g, '&lt;')}".</span>`;
+      feed.appendChild(b);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    document.getElementById('themeToggleBtn').addEventListener('click', cycleTheme);
+    document.getElementById('appThemeBtn').addEventListener('click', cycleTheme);
+    document.getElementById('viewWireframeBtn').addEventListener('click', () => { viewMode = 'wireframe'; applyViewMode(); });
+    document.getElementById('viewFintechBtn').addEventListener('click', () => { viewMode = 'fintech'; applyViewMode(); });
+    document.getElementById('vpDesktopBtn').addEventListener('click', () => { viewport = 'desktop'; applyViewport(); });
+    document.getElementById('vpMobileBtn').addEventListener('click', () => { viewport = 'mobile'; applyViewport(); });
+    document.getElementById('wfModeSingle').addEventListener('click', () => { wfMode = 'single'; applyWfParamMode(); });
+    document.getElementById('wfModeRolling').addEventListener('click', () => { wfMode = 'rolling'; applyWfParamMode(); switchWfTab('rolling'); });
+
+    document.querySelectorAll('.wf-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchWfTab(btn.dataset.tab));
+    });
+
+    document.querySelectorAll('.wf-chip').forEach(btn => {
+      btn.addEventListener('click', () => addWfChatMsg(btn.dataset.msg));
+    });
+
+    document.getElementById('wfChatForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = document.getElementById('wfChatInput');
+      if (!inp.value.trim()) return;
+      addWfChatMsg(inp.value.trim());
+      inp.value = '';
+    });
+
+    document.getElementById('wfUploadBtn').addEventListener('click', () => addWfChatMsg('Upload custom Date,Close CSV'));
+    document.getElementById('wfExportBtn').addEventListener('click', () => addWfChatMsg('Export CSV / HTML report'));
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (themeOrder[themeIdx] === 'system') applyTheme();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      applyTheme();
+      applyViewMode();
+      applyViewport();
+      applyWfParamMode();
+      switchWfTab('equity');
+    });
+  </script>
+</body>
+</html>

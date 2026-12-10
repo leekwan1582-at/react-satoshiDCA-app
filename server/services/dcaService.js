@@ -1,0 +1,466 @@
+import * as candleRepo from '../data/candleRepo.js';
+import * as backtestRepo from '../data/backtestRepo.js';
+
+/**
+ * Convert '3y' -> 36 (months), '6m' -> 6 (months).
+ * Exact JS port of _parse_offset in 92_dca_backtest.py.
+ */
+export function parseOffset(s) {
+  if (typeof s !== 'string' || !s.trim()) {
+    throw new Error(`Invalid offset: ${s}. Use e.g. 1y, 6m, 3m.`);
+  }
+  const clean = s.trim().toLowerCase();
+  if (clean.endsWith('y')) {
+    const n = Number.parseInt(clean.slice(0, -1), 10);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid offset: ${s}`);
+    return n * 12;
+  }
+  if (clean.endsWith('m')) {
+    const n = Number.parseInt(clean.slice(0, -1), 10);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid offset: ${s}`);
+    return n;
+  }
+  throw new Error(`Invalid offset: ${s}. Use e.g. 1y, 6m, 3m.`);
+}
+
+function getBucketKey(dateStr, freq) {
+  const f = (freq || 'MS').toUpperCase();
+  if (f === 'D') return dateStr;
+  if (f === 'MS' || f === 'M') return dateStr.slice(0, 7);
+  if (f === 'YS' || f === 'Y') return dateStr.slice(0, 4);
+  if (f === 'QS' || f === 'Q') {
+    const year = dateStr.slice(0, 4);
+    const month = Number.parseInt(dateStr.slice(5, 7), 10);
+    const quarter = Math.floor((month - 1) / 3) + 1;
+    return `${year}-Q${quarter}`;
+  }
+  if (f === 'W') {
+    // ISO week bucket starting Monday
+    const d = new Date(`${dateStr}T00:00:00Z`);
+    const day = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() - day + 1);
+    return d.toISOString().slice(0, 10);
+  }
+  throw new Error(`Unsupported frequency: ${freq}. Use D, W, MS, QS, or YS.`);
+}
+
+function addMonthsIso(dateStr, monthsToAdd) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + monthsToAdd, d));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Core daily DCA ledger simulation.
+ */
+export function dcaBacktest(candles, { amount = 500, freq = 'MS' } = {}) {
+  if (!Array.isArray(candles) || candles.length === 0) {
+    return [];
+  }
+  const safeAmount = Number(amount);
+  if (!Number.isFinite(safeAmount) || safeAmount < 0) {
+    throw new Error('Contribution amount must be a non-negative number.');
+  }
+
+  const sorted = [...candles].sort((a, b) => a.candleDate.localeCompare(b.candleDate));
+  const seenBuckets = new Set();
+
+  let cumUnits = 0;
+  let cumInvested = 0;
+
+  return sorted.map((bar) => {
+    const closePrice = Number(bar.closePrice);
+    const bucket = getBucketKey(bar.candleDate, freq);
+    let contribution = 0;
+
+    if (!seenBuckets.has(bucket)) {
+      seenBuckets.add(bucket);
+      contribution = safeAmount;
+    }
+
+    const unitsBought = closePrice > 0 ? contribution / closePrice : 0;
+    cumUnits += unitsBought;
+    cumInvested += contribution;
+    const equity = cumUnits * closePrice;
+    const pnl = equity - cumInvested;
+    const returnPct = cumInvested > 0 ? (equity / cumInvested - 1) * 100 : 0;
+
+    return {
+      date: bar.candleDate,
+      closePrice,
+      contribution,
+      cumUnits,
+      cumInvested,
+      equity,
+      pnl,
+      returnPct,
+    };
+  });
+}
+
+function computeSharpe(ledger) {
+  const returns = [];
+  for (let i = 1; i < ledger.length; i += 1) {
+    const prev = ledger[i - 1].equity;
+    const curr = ledger[i].equity;
+    if (prev > 0) {
+      returns.push((curr - prev) / prev);
+    }
+  }
+  if (returns.length < 2) return 0;
+
+  const mean = returns.reduce((acc, r) => acc + r, 0) / returns.length;
+  const variance =
+    returns.reduce((acc, r) => acc + (r - mean) ** 2, 0) / (returns.length - 1);
+  const std = Math.sqrt(variance);
+  if (std <= 0) return 0;
+  return Number((Math.sqrt(252) * (mean / std)).toFixed(4));
+}
+
+function computeRiskMetrics(ledger) {
+  const dcaReturns = [];
+  const lumpReturns = [];
+  let dcaPeak = 1;
+  let dcaMaxDd = 0;
+  let lumpPeak = ledger[0]?.closePrice || 0;
+  let lumpMaxDd = 0;
+
+  for (let i = 0; i < ledger.length; i += 1) {
+    const row = ledger[i];
+    const dcaIndex = row.cumInvested > 0 ? row.equity / row.cumInvested : 1;
+    if (dcaIndex > dcaPeak) dcaPeak = dcaIndex;
+    if (dcaPeak > 0) {
+      const dd = (dcaIndex / dcaPeak - 1) * 100;
+      if (dd < dcaMaxDd) dcaMaxDd = dd;
+    }
+
+    if (row.closePrice > lumpPeak) lumpPeak = row.closePrice;
+    if (lumpPeak > 0) {
+      const ldd = (row.closePrice / lumpPeak - 1) * 100;
+      if (ldd < lumpMaxDd) lumpMaxDd = ldd;
+    }
+
+    if (i > 0) {
+      const prev = ledger[i - 1];
+      if (prev.equity > 0) dcaReturns.push((row.equity - prev.equity) / prev.equity);
+      if (prev.closePrice > 0) lumpReturns.push((row.closePrice - prev.closePrice) / prev.closePrice);
+    }
+  }
+
+  const calcVol = (arr) => {
+    if (arr.length < 2) return 0;
+    const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+    const variance = arr.reduce((a, b) => a + (b - mean) ** 2, 0) / (arr.length - 1);
+    return Number((Math.sqrt(252) * Math.sqrt(variance) * 100).toFixed(2));
+  };
+
+  return {
+    dcaVolPct: calcVol(dcaReturns),
+    lumpVolPct: calcVol(lumpReturns),
+    dcaMaxDrawdownPct: Number(dcaMaxDd.toFixed(2)),
+    lumpMaxDrawdownPct: Number(lumpMaxDd.toFixed(2)),
+  };
+}
+
+function computeYearBreakdown(ledger) {
+  const byYear = new Map();
+  for (const row of ledger) {
+    const year = row.date.slice(0, 4);
+    if (!byYear.has(year)) {
+      byYear.set(year, { year, invested: 0, value: 0, contributions: 0 });
+    }
+    const entry = byYear.get(year);
+    entry.invested = row.cumInvested;
+    entry.value = row.equity;
+    if (row.contribution > 0) {
+      entry.contributions += 1;
+    }
+  }
+
+  return Array.from(byYear.values()).map((y) => {
+    const pnl = y.value - y.invested;
+    const returnPct = y.invested > 0 ? (y.value / y.invested - 1) * 100 : 0;
+    return {
+      year: Number(y.year),
+      invested: Number(y.invested.toFixed(2)),
+      value: Number(y.value.toFixed(2)),
+      pnl: Number(pnl.toFixed(2)),
+      returnPct: Number(returnPct.toFixed(2)),
+      contributions: y.contributions,
+    };
+  });
+}
+
+/**
+ * Runs a single DCA backtest over [startDate, endDate].
+ */
+export function runDca(candles, { amount = 500, freq = 'MS', startDate = null, endDate = null } = {}) {
+  const period = candles.filter((c) => {
+    if (startDate && c.candleDate < startDate) return false;
+    if (endDate && c.candleDate > endDate) return false;
+    return true;
+  });
+
+  if (period.length === 0) return null;
+
+  const ledger = dcaBacktest(period, { amount, freq });
+  const firstBar = ledger[0];
+  const lastBar = ledger[ledger.length - 1];
+
+  const totalInvested = Number(lastBar.cumInvested.toFixed(2));
+  const finalValue = Number(lastBar.equity.toFixed(2));
+  const totalPnl = Number((finalValue - totalInvested).toFixed(2));
+  const totalReturnPct = totalInvested > 0 ? Number(((finalValue / totalInvested - 1) * 100).toFixed(2)) : 0;
+
+  const firstPrice = firstBar.closePrice;
+  const finalPrice = lastBar.closePrice;
+  const lumpSumReturnPct = firstPrice > 0 ? Number(((finalPrice / firstPrice - 1) * 100).toFixed(2)) : 0;
+  const squeezePct = Number((totalReturnPct - lumpSumReturnPct).toFixed(2));
+  const sharpe = computeSharpe(ledger);
+  const risk = computeRiskMetrics(ledger);
+  const numContributions = ledger.filter((r) => r.contribution > 0).length;
+  const avgPrice = lastBar.cumUnits > 0 ? Number((totalInvested / lastBar.cumUnits).toFixed(2)) : 0;
+
+  const step = Math.max(1, Math.floor(ledger.length / 100));
+  const equityCurve = ledger
+    .filter((_, idx) => idx % step === 0 || idx === ledger.length - 1)
+    .map((r) => ({
+      date: r.date,
+      equity: Number(r.equity.toFixed(2)),
+      cumInvested: Number(r.cumInvested.toFixed(2)),
+      closePrice: r.closePrice,
+    }));
+
+  return {
+    symbol: 'BTC/USDT',
+    mode: 'single',
+    amount: Number(amount),
+    freq,
+    startDate: firstBar.date,
+    endDate: lastBar.date,
+    totalInvested,
+    finalValue,
+    totalPnl,
+    totalReturnPct,
+    lumpSumReturnPct,
+    squeezePct,
+    sharpe,
+    ...risk,
+    numContributions,
+    avgPrice,
+    finalPrice: Number(finalPrice.toFixed(2)),
+    yearBreakdown: computeYearBreakdown(ledger),
+    equityCurve,
+  };
+}
+
+/**
+ * Runs rolling-window DCA backtests across the dataset.
+ */
+export function runRolling(
+  candles,
+  { amount = 500, freq = 'MS', rollingWindow = '3y', rollingStep = '1y' } = {}
+) {
+  if (!Array.isArray(candles) || candles.length === 0) {
+    return { windows: [], summary: { totalWindows: 0, dcaBeatLumpSum: 0 } };
+  }
+
+  const sorted = [...candles].sort((a, b) => a.candleDate.localeCompare(b.candleDate));
+  const winMonths = parseOffset(rollingWindow);
+  const stepMonths = parseOffset(rollingStep);
+  const firstDate = sorted[0].candleDate;
+  const lastDate = sorted[sorted.length - 1].candleDate;
+
+  const windows = [];
+  let idx = 0;
+
+  while (true) {
+    const ws = addMonthsIso(firstDate, idx * stepMonths);
+    const we = addMonthsIso(ws, winMonths);
+    if (we > lastDate) break;
+
+    idx += 1;
+    const result = runDca(sorted, { amount, freq, startDate: ws, endDate: we });
+    if (result) {
+      windows.push({
+        windowIndex: idx,
+        period: `${ws} → ${we}`,
+        ...result,
+      });
+    }
+  }
+
+  const dcaBeatLumpSum = windows.filter((w) => w.totalReturnPct >= w.lumpSumReturnPct).length;
+  const profitableWindows = windows.filter((w) => w.totalReturnPct > 0).length;
+  const worstReturnPct =
+    windows.length > 0 ? Math.min(...windows.map((w) => w.totalReturnPct)) : 0;
+  const bestSqueezePct =
+    windows.length > 0 ? Math.max(...windows.map((w) => w.squeezePct)) : 0;
+
+  return {
+    rollingWindow,
+    rollingStep,
+    windows,
+    summary: {
+      totalWindows: windows.length,
+      dcaBeatLumpSum,
+      profitableWindows,
+      winRatePct: windows.length > 0 ? Number(((profitableWindows / windows.length) * 100).toFixed(1)) : 0,
+      worstReturnPct: Number(worstReturnPct.toFixed(2)),
+      bestSqueezePct: Number(bestSqueezePct.toFixed(2)),
+    },
+  };
+}
+
+/**
+ * Computes live risk-management evidence ("DCA's Real Edge"):
+ * 1) Dec 2017 peak + 1Y crash protection (normalized to $10,000)
+ * 2) Full-history weekly DCA vs Lump-Sum annualized volatility
+ * 3) Four-year weekly rolling reliability
+ */
+export function computeRiskEdgeInsights(candles) {
+  if (!Array.isArray(candles) || candles.length === 0) return null;
+
+  const sorted = [...candles].sort((a, b) => a.candleDate.localeCompare(b.candleDate));
+
+  // 1. Dec 2017 peak protection
+  const dec2017 = sorted.filter((c) => c.candleDate >= '2017-12-01' && c.candleDate <= '2017-12-31');
+  const peakPool = dec2017.length > 0 ? dec2017 : sorted;
+  const peakBar = peakPool.reduce((best, cur) =>
+    Number(cur.closePrice) > Number(best.closePrice) ? cur : best
+  );
+  const peakStart = peakBar.candleDate;
+  const peakEnd = addMonthsIso(peakStart, 12);
+  const peakDca = runDca(sorted, { amount: 100, freq: 'W', startDate: peakStart, endDate: peakEnd });
+
+  let peakProtection = null;
+  if (peakDca && peakDca.totalInvested > 0) {
+    const scale = 10000 / peakDca.totalInvested;
+    const lumpEndValue = Number((10000 * (1 + peakDca.lumpSumReturnPct / 100)).toFixed(0));
+    const dcaEndValue = Number((peakDca.finalValue * scale).toFixed(0));
+    const dcaAdvantagePct =
+      lumpEndValue > 0 ? Number((((dcaEndValue - lumpEndValue) / lumpEndValue) * 100).toFixed(1)) : 0;
+
+    peakProtection = {
+      startDate: peakDca.startDate,
+      endDate: peakDca.endDate,
+      peakPrice: Number(Number(peakBar.closePrice).toFixed(0)),
+      capital: 10000,
+      lumpEndValue,
+      dcaEndValue,
+      dcaAdvantagePct,
+    };
+  }
+
+  // 2. Weekly DCA vs Lump-Sum volatility
+  const fullWeekly = runDca(sorted, { amount: 100, freq: 'W' });
+
+  // 3. Four-year weekly rule (2017-2022 starts where available)
+  const cycleCandles = sorted.filter((c) => c.candleDate >= '2017-01-01');
+  const rollingSource = cycleCandles.length > 1500 ? cycleCandles : sorted;
+  const fourYearRolling = runRolling(rollingSource, {
+    amount: 100,
+    freq: 'W',
+    rollingWindow: '4y',
+    rollingStep: '1m',
+  });
+
+  const cycleStarts = fourYearRolling.windows.filter((w) => w.startDate <= '2022-12-31');
+  const ruleWindows = cycleStarts.length > 0 ? cycleStarts : fourYearRolling.windows;
+  const profitable = ruleWindows.filter((w) => w.totalReturnPct > 0).length;
+  const weakestReturnPct =
+    ruleWindows.length > 0 ? Math.min(...ruleWindows.map((w) => w.totalReturnPct)) : 0;
+
+  return {
+    peakProtection,
+    volatility: fullWeekly
+      ? {
+          dcaVolPct: fullWeekly.dcaVolPct,
+          lumpVolPct: fullWeekly.lumpVolPct,
+          dcaMaxDrawdownPct: fullWeekly.dcaMaxDrawdownPct,
+          lumpMaxDrawdownPct: fullWeekly.lumpMaxDrawdownPct,
+        }
+      : null,
+    fourYearRule: {
+      totalPlans: ruleWindows.length,
+      profitablePlans: profitable,
+      profitRatePct:
+        ruleWindows.length > 0 ? Number(((profitable / ruleWindows.length) * 100).toFixed(1)) : 0,
+      weakestReturnPct: Number(weakestReturnPct.toFixed(1)),
+    },
+  };
+}
+
+export async function getRiskEdgeInsights() {
+  const candles = await candleRepo.getCandles({ symbol: 'BTC/USDT', timeframe: '1d' });
+  return computeRiskEdgeInsights(candles);
+}
+
+export async function getDatasetMetadata() {
+  return candleRepo.getDatasetMeta('BTC/USDT', '1d');
+}
+
+export async function executeSingleBacktest({ userId = null, amount = 500, freq = 'MS', startDate = null, endDate = null }) {
+  const candles = await candleRepo.getCandles({ symbol: 'BTC/USDT', timeframe: '1d', startDate, endDate });
+  const result = runDca(candles, { amount, freq, startDate, endDate });
+  if (!result) {
+    const err = new Error('No market candle data found for the selected date range.');
+    err.status = 404;
+    throw err;
+  }
+
+  if (userId) {
+    result.id = await backtestRepo.saveBacktestWithMessages({ userId, run: result });
+  }
+  return result;
+}
+
+export async function executeRollingBacktest({
+  userId = null,
+  amount = 500,
+  freq = 'MS',
+  rollingWindow = '3y',
+  rollingStep = '1y',
+}) {
+  const candles = await candleRepo.getCandles({ symbol: 'BTC/USDT', timeframe: '1d' });
+  const rolling = runRolling(candles, { amount, freq, rollingWindow, rollingStep });
+
+  if (rolling.windows.length === 0) {
+    const err = new Error('Insufficient candle history for the requested rolling window.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (userId && rolling.windows.length > 0) {
+    const latest = rolling.windows[rolling.windows.length - 1];
+    await backtestRepo.saveBacktestWithMessages({
+      userId,
+      run: { ...latest, mode: 'rolling' },
+    });
+  }
+  return rolling;
+}
+
+export async function getUserHistory(userId) {
+  return backtestRepo.listBacktestHistory(userId);
+}
+
+export async function getUserRunDetail(userId, runId) {
+  const run = await backtestRepo.getBacktestById(userId, runId);
+  if (!run) {
+    const err = new Error('Backtest run not found.');
+    err.status = 404;
+    throw err;
+  }
+  return run;
+}
+
+export async function removeUserRun(userId, runId) {
+  const deleted = await backtestRepo.deleteBacktestById(userId, runId);
+  if (!deleted) {
+    const err = new Error('Backtest run not found.');
+    err.status = 404;
+    throw err;
+  }
+  return { deleted: true };
+}
