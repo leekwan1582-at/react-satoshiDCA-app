@@ -1,0 +1,48 @@
+erDiagram
+    users ||--o{ backtest_runs : "owns (ON DELETE CASCADE)"
+    users ||--o{ chat_messages : "writes (ON DELETE CASCADE)"
+    backtest_runs ||--o{ chat_messages : "linked to (ON DELETE SET NULL)"
+
+    users {
+        INT id PK
+        VARCHAR email UK
+        VARCHAR password_hash
+        TIMESTAMP created_at
+    }
+
+    backtest_runs {
+        INT id PK
+        INT user_id FK
+        VARCHAR symbol
+        DECIMAL amount
+        VARCHAR freq
+        DATE start_date
+        DATE end_date
+        ENUM mode
+        DECIMAL total_invested
+        DECIMAL final_value
+        DECIMAL squeeze_pct
+        DECIMAL sharpe
+        TIMESTAMP created_at
+    }
+
+    chat_messages {
+        INT id PK
+        INT user_id FK
+        INT run_id FK
+        ENUM role
+        TEXT content
+        TIMESTAMP created_at
+    }
+
+    market_candles {
+        BIGINT id PK
+        VARCHAR symbol UK
+        VARCHAR timeframe UK
+        DATE candle_date UK
+        DECIMAL open_price
+        DECIMAL high_price
+        DECIMAL low_price
+        DECIMAL close_price
+        DECIMAL volume
+    }
