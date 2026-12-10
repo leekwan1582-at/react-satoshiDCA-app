@@ -3,4 +3,13 @@ node_modules/
 client/dist/
 output/
 *.log
+*.zip
 .DS_Store
+docs/5.SSG_Capstone.docx.pdf
+docs/Capstone Proposal — DCA Backtest Chatbot (Module 8).docx
+docs/Capstone Proposal — DCA Backtest Chatbot (Module 8).pdf
+docs/DCA Backtest Chatbot — Fintech Wireframes.html
+docs/full-stack-pipeline.txt
+docs/Industry Project 2 Marking Scheme.pdf
+docs/SatoshiDCA_implementation_plan.md
+docs/SatoshiDCA_implementation_plan.pdf

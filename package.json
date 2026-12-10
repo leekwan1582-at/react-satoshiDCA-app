@@ -16,8 +16,8 @@
     "seed": "npm --prefix server run seed",
     "arch:check": "depcruise client/src server --config .dependency-cruiser.cjs",
     "arch:graph": "npm run arch:graph:client && npm run arch:graph:server",
-    "arch:graph:client": "depcruise client/src/main.jsx --include-only \"^client/src\" --collapse \"^client/src/(components|hooks|pages|services|atoms)/[^/]+\" --output-type mermaid > docs/architecture-flow.mmd",
-    "arch:graph:server": "depcruise server/server.js --include-only \"^server\" --collapse \"^server/(routes|services|data|middleware|config)/[^/]+\" --output-type mermaid > docs/server-architecture-flow.mmd"
+    "arch:graph:client": "depcruise client/src/main.jsx --include-only \"^client/src\" --collapse \"^client/src/(components|hooks|pages|services|atoms)/[^/]+\" --output-type mermaid > docs/architectures/client-architecture-flow.mmd",
+    "arch:graph:server": "depcruise server/server.js --include-only \"^server\" --collapse \"^server/(routes|services|data|middleware|config)/[^/]+\" --output-type mermaid > docs/architectures/server-architecture-flow.mmd"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
