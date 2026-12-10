@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOffset, dcaBacktest, runDca, runRolling, computeRiskEdgeInsights } from '../services/dcaService.js';
+import {
+  parseOffset,
+  dcaBacktest,
+  runDca,
+  runDcaWithComparison,
+  runRolling,
+  computeRiskEdgeInsights,
+} from '../services/dcaService.js';
 import { generateDeterministicMockCandles } from '../scripts/seed.js';
 
 const MOCK_CANDLES = generateDeterministicMockCandles();
@@ -77,4 +84,40 @@ test('runDca and computeRiskEdgeInsights return volatility, drawdown, and 4-year
   assert.ok(insights.peakProtection);
   assert.ok(insights.volatility);
   assert.ok(insights.fourYearRule.totalPlans > 0);
+});
+
+test('runDca supports Smart Dip strategy, initialCash, and Lump-Sum benchmark series', () => {
+  const dipResult = runDca(MOCK_CANDLES, {
+    amount: 500,
+    freq: 'MS',
+    startDate: '2018-01-01',
+    endDate: '2020-12-31',
+    initialCash: 2000,
+    strategy: 'dip',
+  });
+
+  assert.equal(dipResult.strategy, 'dip');
+  assert.equal(dipResult.initialCash, 2000);
+  assert.ok(dipResult.totalInvested >= 20000);
+  assert.ok(Number.isFinite(dipResult.dollarSqueeze));
+  assert.ok(Number.isFinite(dipResult.sharpeSpread));
+  assert.ok(dipResult.equityCurve[0].lumpSumEquity > 0);
+  assert.ok(dipResult.equityCurve.some((p) => p.dcaDrawdownPct <= 0 && p.lumpDrawdownPct <= 0));
+  assert.ok(dipResult.dcaTimeUnderWaterPct >= 0);
+});
+
+test('runDcaWithComparison returns Fixed, Smart Dip, and Lump-Sum series together', () => {
+  const res = runDcaWithComparison(MOCK_CANDLES, {
+    amount: 500,
+    freq: 'MS',
+    startDate: '2018-01-01',
+    endDate: '2020-12-31',
+    strategy: 'fixed',
+  });
+
+  assert.ok(res.comparison.fixed);
+  assert.ok(res.comparison.dip);
+  assert.ok(res.equityCurve[0].fixedEquity > 0);
+  assert.ok(res.equityCurve[0].dipEquity > 0);
+  assert.ok(res.equityCurve[0].lumpSumEquity > 0);
 });

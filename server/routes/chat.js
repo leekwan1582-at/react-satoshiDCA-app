@@ -21,4 +21,14 @@ router.post('/', optionalJWT, async (req, res, next) => {
   }
 });
 
+router.post('/analyze', optionalJWT, async (req, res, next) => {
+  try {
+    const { result } = req.body || {};
+    const data = await aiService.analyzeBacktest({ result });
+    return res.json(data);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 export default router;

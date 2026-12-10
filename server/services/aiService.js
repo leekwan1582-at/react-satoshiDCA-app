@@ -63,13 +63,27 @@ const TOOL_SPECS = [
   },
   {
     name: 'explain_metrics',
-    description: 'Explain a quantitative DCA metric such as squeeze, sharpe, or dca.',
+    description: 'Explain a quantitative DCA metric such as squeeze, sharpe, dca, or risk.',
     parameters: {
       type: 'object',
       properties: {
-        metricName: { type: 'string', description: 'Metric name: squeeze, sharpe, or dca.' },
+        metricName: { type: 'string', description: 'Metric name: squeeze, sharpe, dca, or risk.' },
       },
       required: ['metricName'],
+    },
+  },
+  {
+    name: 'analyze_backtest',
+    description: 'Generate a quantitative model analysis of a backtest result (Squeeze, Drawdown, Sharpe, and next steps).',
+    parameters: {
+      type: 'object',
+      properties: {
+        amount: { type: 'number', description: 'Contribution amount in USD.' },
+        freq: { type: 'string', description: 'Frequency: D, W, MS, QS, YS.' },
+        startDate: { type: 'string', description: 'Start date YYYY-MM-DD (optional).' },
+        endDate: { type: 'string', description: 'End date YYYY-MM-DD (optional).' },
+      },
+      required: [],
     },
   },
 ];
@@ -367,6 +381,158 @@ export async function handleChat({ userId = null, message }) {
     result: outcome.result,
     rollingResults: outcome.rollingResults,
     provider: cfg.provider,
+    temperature: cfg.temperature,
+    fallbackUsed,
+  };
+}
+
+function buildDeterministicAnalysis(result) {
+  const sqPos = Number(result.squeezePct) >= 0;
+  const ddCushion = Number(
+    (Math.abs(result.lumpMaxDrawdownPct || 0) - Math.abs(result.dcaMaxDrawdownPct || 0)).toFixed(2)
+  );
+  const sharpeWinner = Number(result.sharpeSpread || 0) >= 0 ? 'DCA' : 'Lump-Sum';
+
+  const cmp = result.comparison;
+  const compareTable =
+    cmp?.fixed && cmp?.dip
+      ? [
+          `| Strategy | Invested | Final Value | Return % | Squeeze | Max DD | Sharpe |`,
+          `| --- | ---: | ---: | ---: | ---: | ---: | ---: |`,
+          `| Fixed DCA | $${Number(cmp.fixed.totalInvested).toLocaleString()} | $${Number(cmp.fixed.finalValue).toLocaleString()} | ${cmp.fixed.totalReturnPct.toFixed(2)}% | ${cmp.fixed.squeezePct >= 0 ? '+' : ''}${cmp.fixed.squeezePct.toFixed(2)}% | ${cmp.fixed.dcaMaxDrawdownPct}% | ${Number(cmp.fixed.sharpe).toFixed(2)} |`,
+          `| Smart Dip (1.5x/2x) | $${Number(cmp.dip.totalInvested).toLocaleString()} | $${Number(cmp.dip.finalValue).toLocaleString()} | ${cmp.dip.totalReturnPct.toFixed(2)}% | ${cmp.dip.squeezePct >= 0 ? '+' : ''}${cmp.dip.squeezePct.toFixed(2)}% | ${cmp.dip.dcaMaxDrawdownPct}% | ${Number(cmp.dip.sharpe).toFixed(2)} |`,
+          `| Lump-Sum (Baseline) | $${Number(result.totalInvested).toLocaleString()} | $${Number(result.lumpSumFinalValue || 0).toLocaleString()} | ${Number(result.lumpSumReturnPct).toFixed(2)}% | 0.00% | ${result.lumpMaxDrawdownPct}% | ${Number(result.lumpSharpe || 0).toFixed(2)} |`,
+          ``,
+        ]
+      : [];
+
+  return [
+    ...compareTable,
+    `### 1. Performance & Squeeze Verdict`,
+    `- **Strategy (${result.strategy || 'fixed'}, ${result.freq}, $${result.amount}${result.initialCash ? ` + $${result.initialCash} seed` : ''})** deployed **$${Number(result.totalInvested).toLocaleString()}** from \`${result.startDate}\` to \`${result.endDate}\`, ending at **$${Number(result.finalValue).toLocaleString()}** (**${result.totalReturnPct >= 0 ? '+' : ''}${result.totalReturnPct}%**).`,
+    `- **Squeeze vs. Lump-Sum:** **${result.squeezePct >= 0 ? '+' : ''}${result.squeezePct}%** (${result.dollarSqueeze >= 0 ? '+' : ''}$${Number(result.dollarSqueeze || 0).toLocaleString()}): ${sqPos ? 'DCA outperformed day-1 Lump-Sum by buying through volatility.' : 'Lump-Sum led in raw return due to early upward drift.'}`,
+    ``,
+    `### 2. Risk & Drawdown Assessment`,
+    `- **Max Drawdown:** DCA **${result.dcaMaxDrawdownPct}%** vs. Lump-Sum **${result.lumpMaxDrawdownPct}%** (**${ddCushion >= 0 ? `+${ddCushion} pts` : `${ddCushion} pts`}** drawdown cushion).`,
+    `- **Annualized Volatility:** **${result.dcaVolPct}%** (DCA) vs. **${result.lumpVolPct}%** (Lump-Sum); Time Under Water: **${result.dcaTimeUnderWaterPct ?? 0}%** vs. **${result.lumpTimeUnderWaterPct ?? 0}%**.`,
+    `- **Risk-Adjusted Return:** Sharpe **${Number(result.sharpe).toFixed(2)}** (Δ **${result.sharpeSpread >= 0 ? '+' : ''}${Number(result.sharpeSpread || 0).toFixed(2)}** — ${sharpeWinner} had the higher Sharpe).`,
+    ``,
+    `### 3. Actionable Next Tweaks`,
+    result.strategy === 'dip'
+      ? `- **Smart Dip (1.5x/2x)** is active. Compare against **Fixed DCA** or add a **10–25% Initial Seed ($)** to see if early exposure improves Squeeze.`
+      : `- Try switching Strategy to **Smart Dip (1.5x / 2x)** or adding an **Initial Seed ($)** in the parameter bar to lower your average cost basis (**$${Number(result.avgPrice).toLocaleString()}**) during pullbacks.`,
+  ].join('\n');
+}
+
+/**
+ * Generates an AI quantitative analysis for an active backtest result using
+ * the configured LLM_PROVIDER (gemini | llama) and LLM_TEMPERATURE, with deterministic fallback.
+ */
+export async function analyzeBacktest({ result }) {
+  if (!result) {
+    const err = new Error('Backtest result is required for analysis.');
+    err.status = 400;
+    throw err;
+  }
+
+  const cfg = getLlmConfig();
+  const model = cfg.provider === 'llama' ? cfg.llamaModel : cfg.geminiModel;
+  const summaryPayload = {
+    symbol: result.symbol,
+    strategy: result.strategy || 'fixed',
+    initialCash: result.initialCash || 0,
+    amount: result.amount,
+    freq: result.freq,
+    startDate: result.startDate,
+    endDate: result.endDate,
+    totalInvested: result.totalInvested,
+    finalValue: result.finalValue,
+    totalPnl: result.totalPnl,
+    totalReturnPct: result.totalReturnPct,
+    lumpSumReturnPct: result.lumpSumReturnPct,
+    lumpSumFinalValue: result.lumpSumFinalValue,
+    squeezePct: result.squeezePct,
+    dollarSqueeze: result.dollarSqueeze,
+    sharpe: result.sharpe,
+    lumpSharpe: result.lumpSharpe,
+    sharpeSpread: result.sharpeSpread,
+    dcaVolPct: result.dcaVolPct,
+    lumpVolPct: result.lumpVolPct,
+    dcaMaxDrawdownPct: result.dcaMaxDrawdownPct,
+    lumpMaxDrawdownPct: result.lumpMaxDrawdownPct,
+    dcaTimeUnderWaterPct: result.dcaTimeUnderWaterPct,
+    lumpTimeUnderWaterPct: result.lumpTimeUnderWaterPct,
+    avgPrice: result.avgPrice,
+    finalPrice: result.finalPrice,
+    yearBreakdown: (result.yearBreakdown || []).map((y) => ({
+      year: y.year,
+      returnPct: y.returnPct,
+      pnl: y.pnl,
+    })),
+    comparison: result.comparison || null,
+  };
+
+  const ANALYSIS_SYSTEM_INSTRUCTION = [
+    'You are SatoshiDCA, a quantitative Bitcoin DCA portfolio analyst. Be concise, accurate, and strictly grounded in the provided JSON metrics.',
+    'Rules:',
+    '1. Only cite numbers present in the payload. Never invent specific trade dates, missed entries, or unprovided indicators.',
+    '2. Cite Dollar P&L, Avg Cost Basis vs. Final Price, Fixed vs. Smart Dip comparison, and notable years from yearBreakdown.',
+    '3. Note that sharpeSpread = sharpe - lumpSharpe: positive sharpeSpread means DCA beat Lump-Sum on risk-adjusted return.',
+    '4. Only recommend controls that exist in SatoshiDCA: Strategy ("Fixed DCA" vs "Smart Dip (1.5x at >=20% drawdown, 2.0x at >=40% drawdown)"), "Initial Seed ($)" deployed on day 1, Frequency (D, W, MS, QS, YS), or Rolling Windows.',
+    '5. Do NOT suggest TWAP, RSI triggers, or holding idle cash to fix a negative Squeeze. A negative Squeeze means day-1 Lump-Sum outperformed due to upward drift; closing it requires earlier deployment (higher Initial Seed) or evaluating DCA’s Drawdown/Volatility cushion.',
+  ].join(' ');
+
+  const prompt = `Analyze this Bitcoin DCA backtest in Markdown. Start with a compact 3-row GFM Markdown comparison table (Fixed DCA | Smart Dip (1.5x/2x) | Lump-Sum (Baseline) with columns: Strategy, Invested, Final Value, Return %, Squeeze, Max DD, Sharpe), followed by 3 concise sections (### 1. Performance & Squeeze Verdict, ### 2. Risk & Drawdown Assessment, ### 3. Actionable Next Tweaks) with bullet points and bolded key numbers:\n${JSON.stringify(summaryPayload)}`;
+
+  let analysis;
+  let fallbackUsed = false;
+
+  try {
+    if (cfg.provider === 'llama') {
+      const res = await fetch(`${cfg.llamaBaseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: cfg.llamaModel,
+          temperature: cfg.temperature,
+          messages: [
+            {
+              role: 'system',
+              content: ANALYSIS_SYSTEM_INSTRUCTION,
+            },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`Llama server HTTP ${res.status}`);
+      const json = await res.json();
+      analysis = json.choices?.[0]?.message?.content;
+      if (!analysis) throw new Error('Empty Llama analysis response');
+    } else {
+      if (!cfg.geminiApiKey || cfg.geminiApiKey === 'xxxx') {
+        throw new Error('GEMINI_API_KEY is not configured.');
+      }
+      const ai = new GoogleGenAI({ apiKey: cfg.geminiApiKey });
+      const resp = await ai.models.generateContent({
+        model: cfg.geminiModel,
+        contents: prompt,
+        config: {
+          temperature: cfg.temperature,
+          systemInstruction: ANALYSIS_SYSTEM_INSTRUCTION,
+        },
+      });
+      analysis = resp.text;
+      if (!analysis) throw new Error('Empty Gemini analysis response');
+    }
+  } catch {
+    fallbackUsed = true;
+    analysis = buildDeterministicAnalysis(result);
+  }
+
+  return {
+    analysis,
+    provider: cfg.provider,
+    model,
     temperature: cfg.temperature,
     fallbackUsed,
   };

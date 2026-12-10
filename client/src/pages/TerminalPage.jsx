@@ -11,6 +11,8 @@ import ChatPanel from '../components/ChatPanel.jsx';
 import ParamBar from '../components/ParamBar.jsx';
 import KpiGrid from '../components/KpiGrid.jsx';
 import EquityChart from '../components/EquityChart.jsx';
+import DrawdownChart from '../components/DrawdownChart.jsx';
+import AiAnalysisPanel from '../components/AiAnalysisPanel.jsx';
 import YearBreakdownTable from '../components/YearBreakdownTable.jsx';
 import RollingTable from '../components/RollingTable.jsx';
 import RiskEdgeCallout from '../components/RiskEdgeCallout.jsx';
@@ -24,6 +26,9 @@ export default function TerminalPage() {
 
   const [activeTab, setActiveTab] = useState('equity');
   const [riskInsights, setRiskInsights] = useState(null);
+  const [analysisData, setAnalysisData] = useState(null);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+  const [analysisError, setAnalysisError] = useState('');
   const [loadingBacktest, setLoadingBacktest] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -74,6 +79,8 @@ export default function TerminalPage() {
 
   const handleRunBacktest = async (params) => {
     setErrorMsg('');
+    setAnalysisData(null);
+    setAnalysisError('');
     setLoadingBacktest(true);
     try {
       const { data } = await api.post('/backtests/run', params);
@@ -124,7 +131,23 @@ export default function TerminalPage() {
 
   const handleSelectRollingWindow = (win) => {
     setActiveResult(win);
+    setAnalysisData(null);
+    setAnalysisError('');
     setActiveTab('equity');
+  };
+
+  const handleRunAnalysis = async () => {
+    if (!activeResult) return;
+    setAnalysisError('');
+    setLoadingAnalysis(true);
+    try {
+      const { data } = await api.post('/chat/analyze', { result: activeResult });
+      setAnalysisData(data);
+    } catch (err) {
+      setAnalysisError(err.response?.data?.error || 'Failed to generate AI analysis.');
+    } finally {
+      setLoadingAnalysis(false);
+    }
   };
 
   return (
@@ -176,6 +199,24 @@ export default function TerminalPage() {
               <li className="nav-item">
                 <button
                   type="button"
+                  className={`nav-link py-1 px-2 ${activeTab === 'drawdown' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('drawdown')}
+                >
+                  <i className="bi bi-graph-down-arrow me-1"></i>Drawdown
+                </button>
+              </li>
+              <li className="nav-item">
+                <button
+                  type="button"
+                  className={`nav-link py-1 px-2 ${activeTab === 'analysis' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('analysis')}
+                >
+                  <i className="bi bi-stars me-1"></i>AI Analysis
+                </button>
+              </li>
+              <li className="nav-item">
+                <button
+                  type="button"
                   className={`nav-link py-1 px-2 ${activeTab === 'rolling' ? 'active' : ''}`}
                   onClick={() => setActiveTab('rolling')}
                 >
@@ -218,10 +259,22 @@ export default function TerminalPage() {
 
           <div className="card-body">
             {activeTab === 'equity' && (
-              <EquityChart equityCurve={activeResult?.equityCurve} />
+              <EquityChart result={activeResult} equityCurve={activeResult?.equityCurve} />
             )}
             {activeTab === 'years' && (
               <YearBreakdownTable rows={activeResult?.yearBreakdown} />
+            )}
+            {activeTab === 'drawdown' && (
+              <DrawdownChart result={activeResult} />
+            )}
+            {activeTab === 'analysis' && (
+              <AiAnalysisPanel
+                result={activeResult}
+                analysisData={analysisData}
+                loading={loadingAnalysis}
+                error={analysisError}
+                onRunAnalysis={handleRunAnalysis}
+              />
             )}
             {activeTab === 'rolling' && (
               <RollingTable

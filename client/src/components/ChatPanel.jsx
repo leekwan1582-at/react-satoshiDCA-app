@@ -27,7 +27,7 @@ export default function ChatPanel({ messages, loading, onSendMessage }) {
         <span className="badge text-bg-light border text-body-secondary">Tool Calling</span>
       </div>
 
-      <div className="card-body overflow-auto flex-grow-1" style={{ maxHeight: '460px', minHeight: '320px' }}>
+      <div className="card-body overflow-auto flex-grow-1" style={{ minHeight: '320px', flexBasis: 0 }}>
         <div className="d-flex flex-column gap-3">
           {messages.map((msg) => {
             const isUser = msg.role === 'user';
@@ -60,7 +60,7 @@ export default function ChatPanel({ messages, loading, onSendMessage }) {
         </div>
       </div>
 
-      <div className="card-footer bg-body-tertiary">
+      <div className="card-footer bg-body-tertiary mt-auto">
         <div className="d-flex flex-wrap gap-1 mb-2">
           {QUICK_PROMPTS.map((prompt) => (
             <button

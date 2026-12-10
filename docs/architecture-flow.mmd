@@ -7,46 +7,51 @@ subgraph 3["atoms"]
 4["index.js"]
 end
 subgraph 5["components"]
-6["ChatPanel.jsx"]
-7["EquityChart.jsx"]
-8["KpiGrid.jsx"]
-9["Navbar.jsx"]
-A["ParamBar.jsx"]
-B["RiskEdgeCallout.jsx"]
-C["RollingTable.jsx"]
-D["YearBreakdownTable.jsx"]
+6["AiAnalysisPanel.jsx"]
+7["ChatPanel.jsx"]
+8["DrawdownChart.jsx"]
+9["EquityChart.jsx"]
+A["KpiGrid.jsx"]
+B["Navbar.jsx"]
+C["ParamBar.jsx"]
+D["RiskEdgeCallout.jsx"]
+E["RollingTable.jsx"]
+F["YearBreakdownTable.jsx"]
 end
-E["main.jsx"]
-subgraph F["pages"]
-G["HistoryPage.jsx"]
-H["LoginPage.jsx"]
-I["TerminalPage.jsx"]
+G["main.jsx"]
+subgraph H["pages"]
+I["HistoryPage.jsx"]
+J["LoginPage.jsx"]
+K["TerminalPage.jsx"]
 end
-subgraph J["services"]
-K["api.js"]
+subgraph L["services"]
+M["api.js"]
 end
-subgraph L["utils"]
-M["exportReport.js"]
+subgraph N["utils"]
+O["exportReport.js"]
 end
 end
 end
-2-->9
-2-->G
-2-->H
+2-->B
 2-->I
-9-->4
-E-->2
-G-->4
-G-->K
-H-->4
-H-->K
+2-->J
+2-->K
+6-->O
+B-->4
+G-->2
 I-->4
-I-->6
-I-->7
-I-->8
-I-->A
-I-->B
-I-->C
-I-->D
-I-->K
 I-->M
+J-->4
+J-->M
+K-->4
+K-->6
+K-->7
+K-->8
+K-->9
+K-->A
+K-->C
+K-->D
+K-->E
+K-->F
+K-->M
+K-->O
