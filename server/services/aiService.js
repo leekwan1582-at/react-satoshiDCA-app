@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { loadEnv } from '../config/env.js';
+import logger from '../config/logger.js';
 import * as dcaService from './dcaService.js';
 import * as backtestRepo from '../data/backtestRepo.js';
 
@@ -20,16 +21,32 @@ export function getLlmConfig() {
   const provider = (process.env.LLM_PROVIDER || 'gemini').trim().toLowerCase();
   const tempRaw = Number.parseFloat(process.env.LLM_TEMPERATURE ?? '0.7');
   const temperature = Number.isFinite(tempRaw) ? Math.min(1, Math.max(0, tempRaw)) : 0.7;
+  const timeoutRaw = Number.parseInt(process.env.LLM_TIMEOUT_MS ?? '15000', 10);
+  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : 15000;
 
   return {
     provider,
     temperature,
+    timeoutMs,
     geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     llamaBaseUrl: (process.env.LLAMA_BASE_URL || 'http://127.0.0.1:8080').replace(/\/+$/, ''),
     llamaHealthUrl: process.env.LLAMA_HEALTH_URL || 'http://127.0.0.1:8080/health',
     llamaModel: process.env.LLAMA_MODEL || 'granite-4.2-3b',
   };
+}
+
+/**
+ * fetch() with an AbortController timeout so a hung LLM server cannot stall a request.
+ */
+export async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const TOOL_SPECS = [
@@ -105,8 +122,26 @@ export function parsePromptFallback(message) {
     return { tool: 'explain_metrics', args: { metricName: 'risk' } };
   }
 
-  const amountMatch = text.match(/\$?\s*(\d{2,6}(?:\.\d+)?)/);
-  const amount = amountMatch ? Number(amountMatch[1]) : 500;
+  // Parse the contribution amount while avoiding false positives from ISO dates
+  // (e.g. 2020-01-01) and rolling-window tokens (e.g. 3y, 12m). Prefer explicit
+  // currency formats, then bare numbers.
+  const amountSource = text.replace(/\b20\d{2}-\d{2}-\d{2}\b/g, ' ');
+  const AMOUNT_PATTERNS = [
+    /\$\s*(\d[\d,]*(?:\.\d+)?)/,
+    /(\d[\d,]*(?:\.\d+)?)\s*(?:usd|dollars?)\b/i,
+    /(?<![\d-])(\d[\d,]*(?:\.\d+)?)(?![\w-])/,
+  ];
+  let amount = 500;
+  for (const pattern of AMOUNT_PATTERNS) {
+    const match = amountSource.match(pattern);
+    if (match) {
+      const parsed = Number(match[1].replace(/,/g, ''));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        amount = parsed;
+        break;
+      }
+    }
+  }
 
   let freq = 'MS';
   if (/\bweekly\b|\bweek\b|\b1w\b/i.test(text)) freq = 'W';
@@ -135,25 +170,62 @@ export function parsePromptFallback(message) {
   };
 }
 
+const ALLOWED_FREQ = new Set(['D', 'W', 'MS', 'QS', 'YS']);
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ROLLING_OFFSET = /^\d+[ym]$/i;
+
+/**
+ * Coerces/validates LLM tool arguments before they reach the backtest engine,
+ * so malformed model output fails with a clear message instead of a raw engine error.
+ */
+export function normalizeBacktestToolArgs(name, args = {}) {
+  const amount = Number(args.amount ?? 500);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error('Tool argument "amount" must be a non-negative number.');
+  }
+  const freq = String(args.freq ?? 'MS').toUpperCase();
+  if (!ALLOWED_FREQ.has(freq)) {
+    throw new Error(`Tool argument "freq" must be one of D, W, MS, QS, YS (got "${args.freq}").`);
+  }
+
+  if (name === 'run_rolling_dca') {
+    const rollingWindow = String(args.rollingWindow ?? '3y');
+    const rollingStep = String(args.rollingStep ?? '1y');
+    if (!ROLLING_OFFSET.test(rollingWindow)) {
+      throw new Error('Tool argument "rollingWindow" must look like 3y or 6m.');
+    }
+    if (!ROLLING_OFFSET.test(rollingStep)) {
+      throw new Error('Tool argument "rollingStep" must look like 1y or 3m.');
+    }
+    return { amount, freq, rollingWindow, rollingStep };
+  }
+
+  const startDate = args.startDate || null;
+  const endDate = args.endDate || null;
+  if (startDate !== null && !ISO_DATE.test(String(startDate))) {
+    throw new Error('Tool argument "startDate" must be YYYY-MM-DD.');
+  }
+  if (endDate !== null && !ISO_DATE.test(String(endDate))) {
+    throw new Error('Tool argument "endDate" must be YYYY-MM-DD.');
+  }
+  return { amount, freq, startDate, endDate };
+}
+
 async function executeToolCall(name, args, userId) {
   if (name === 'run_single_dca') {
+    const params = normalizeBacktestToolArgs(name, args);
     const result = await dcaService.executeSingleBacktest({
       userId: null, // persisted together with chat messages below
-      amount: args.amount ?? 500,
-      freq: args.freq || 'MS',
-      startDate: args.startDate || null,
-      endDate: args.endDate || null,
+      ...params,
     });
     return { result, rollingResults: null, toolOutput: result };
   }
 
   if (name === 'run_rolling_dca') {
+    const params = normalizeBacktestToolArgs(name, args);
     const rolling = await dcaService.executeRollingBacktest({
       userId: null,
-      amount: args.amount ?? 500,
-      freq: args.freq || 'MS',
-      rollingWindow: args.rollingWindow || '3y',
-      rollingStep: args.rollingStep || '1y',
+      ...params,
     });
     const lastWin = rolling.windows[rolling.windows.length - 1] || null;
     return { result: lastWin, rollingResults: rolling, toolOutput: rolling.summary };
@@ -230,28 +302,38 @@ async function runGeminiProvider(message, cfg, userId) {
   }
 
   const execution = await executeToolCall(call.name, call.args || {}, userId);
-  const summaryResp = await ai.models.generateContent({
-    model: cfg.geminiModel,
-    contents: [
-      { role: 'user', parts: [{ text: message }] },
-      { role: 'model', parts: [{ functionCall: { name: call.name, args: call.args } }] },
-      {
-        role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name: call.name,
-              response: { output: execution.toolOutput },
+
+  // The tool already ran and produced a result. If the summarization leg fails,
+  // keep that result and fall back to a deterministic reply instead of throwing
+  // (which would re-run the engine via handleChat's fallback).
+  let reply = null;
+  try {
+    const summaryResp = await ai.models.generateContent({
+      model: cfg.geminiModel,
+      contents: [
+        { role: 'user', parts: [{ text: message }] },
+        { role: 'model', parts: [{ functionCall: { name: call.name, args: call.args } }] },
+        {
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                name: call.name,
+                response: { output: execution.toolOutput },
+              },
             },
-          },
-        ],
-      },
-    ],
-    config: { temperature: cfg.temperature },
-  });
+          ],
+        },
+      ],
+      config: { temperature: cfg.temperature },
+    });
+    reply = summaryResp.text;
+  } catch {
+    reply = null;
+  }
 
   return {
-    reply: summaryResp.text || formatDeterministicReply(call.name, execution),
+    reply: reply || formatDeterministicReply(call.name, execution),
     result: execution.result,
     rollingResults: execution.rollingResults,
   };
@@ -261,7 +343,7 @@ async function runLlamaProvider(message, cfg, userId) {
   const endpoint = `${cfg.llamaBaseUrl}/v1/chat/completions`;
   const tools = TOOL_SPECS.map((t) => ({ type: 'function', function: t }));
 
-  const firstRes = await fetch(endpoint, {
+  const firstRes = await fetchWithTimeout(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -278,7 +360,7 @@ async function runLlamaProvider(message, cfg, userId) {
       tools,
       tool_choice: 'auto',
     }),
-  });
+  }, cfg.timeoutMs);
 
   if (!firstRes.ok) {
     throw new Error(`Llama server HTTP ${firstRes.status}`);
@@ -300,28 +382,34 @@ async function runLlamaProvider(message, cfg, userId) {
   const fnArgs = JSON.parse(toolCall.function?.arguments || '{}');
   const execution = await executeToolCall(fnName, fnArgs, userId);
 
-  const secondRes = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: cfg.llamaModel,
-      temperature: cfg.temperature,
-      messages: [
-        { role: 'user', content: message },
-        choiceMsg,
-        {
-          role: 'tool',
-          tool_call_id: toolCall.id || 'call_1',
-          content: JSON.stringify(execution.toolOutput),
-        },
-      ],
-    }),
-  });
-
+  // The tool already ran. If the follow-up summarization call fails, keep the
+  // computed result and fall back deterministically instead of re-running it.
   let reply = formatDeterministicReply(fnName, execution);
-  if (secondRes.ok) {
-    const secondJson = await secondRes.json();
-    reply = secondJson.choices?.[0]?.message?.content || reply;
+  try {
+    const secondRes = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.llamaModel,
+        temperature: cfg.temperature,
+        messages: [
+          { role: 'user', content: message },
+          choiceMsg,
+          {
+            role: 'tool',
+            tool_call_id: toolCall.id || 'call_1',
+            content: JSON.stringify(execution.toolOutput),
+          },
+        ],
+      }),
+    }, cfg.timeoutMs);
+
+    if (secondRes.ok) {
+      const secondJson = await secondRes.json();
+      reply = secondJson.choices?.[0]?.message?.content || reply;
+    }
+  } catch {
+    // keep deterministic reply
   }
 
   return {
@@ -366,14 +454,19 @@ export async function handleChat({ userId = null, message }) {
         }
       : null;
 
-    await backtestRepo.saveBacktestWithMessages({
-      userId,
-      run: runToSave,
-      messages: [
-        { role: 'user', content: String(message) },
-        { role: 'assistant', content: outcome.reply },
-      ],
-    });
+    try {
+      await backtestRepo.saveBacktestWithMessages({
+        userId,
+        run: runToSave,
+        messages: [
+          { role: 'user', content: String(message) },
+          { role: 'assistant', content: outcome.reply },
+        ],
+      });
+    } catch (err) {
+      // A failed write must not discard an otherwise successful reply/backtest.
+      logger.error({ err }, 'Failed to persist chat backtest run');
+    }
   }
 
   return {
@@ -384,6 +477,10 @@ export async function handleChat({ userId = null, message }) {
     temperature: cfg.temperature,
     fallbackUsed,
   };
+}
+
+export async function getChatHistory(userId) {
+  return backtestRepo.listChatMessages(userId);
 }
 
 function buildDeterministicAnalysis(result) {
@@ -420,7 +517,7 @@ function buildDeterministicAnalysis(result) {
     `### 3. Actionable Next Tweaks`,
     result.strategy === 'dip'
       ? `- **Smart Dip (1.5x/2x)** is active. Compare against **Fixed DCA** or add a **10–25% Initial Seed ($)** to see if early exposure improves Squeeze.`
-      : `- Try switching Strategy to **Smart Dip (1.5x / 2x)** or adding an **Initial Seed ($)** in the parameter bar to lower your average cost basis (**$${Number(result.avgPrice).toLocaleString()}**) during pullbacks.`,
+      : `- Try adding an **Initial Seed ($)** in the parameter bar to deploy capital on day 1 and lower your average cost basis (**$${Number(result.avgPrice).toLocaleString()}**) during pullbacks. **Smart Dip (1.5x/2x)** is always shown for comparison in the Strategy table.`,
   ].join('\n');
 }
 
@@ -478,7 +575,7 @@ export async function analyzeBacktest({ result }) {
     '1. Only cite numbers present in the payload. Never invent specific trade dates, missed entries, or unprovided indicators.',
     '2. Cite Dollar P&L, Avg Cost Basis vs. Final Price, Fixed vs. Smart Dip comparison, and notable years from yearBreakdown.',
     '3. Note that sharpeSpread = sharpe - lumpSharpe: positive sharpeSpread means DCA beat Lump-Sum on risk-adjusted return.',
-    '4. Only recommend controls that exist in SatoshiDCA: Strategy ("Fixed DCA" vs "Smart Dip (1.5x at >=20% drawdown, 2.0x at >=40% drawdown)"), "Initial Seed ($)" deployed on day 1, Frequency (D, W, MS, QS, YS), or Rolling Windows.',
+    '4. Only recommend controls that exist in SatoshiDCA: "Initial Seed ($)" deployed on day 1, Frequency (D, W, MS, QS, YS), or Rolling Windows. Smart Dip (1.5x at >=20% drawdown, 2.0x at >=40% drawdown) is always run automatically and shown side-by-side in the comparison table—do NOT suggest switching to it manually.',
     '5. Do NOT suggest TWAP, RSI triggers, or holding idle cash to fix a negative Squeeze. A negative Squeeze means day-1 Lump-Sum outperformed due to upward drift; closing it requires earlier deployment (higher Initial Seed) or evaluating DCA’s Drawdown/Volatility cushion.',
   ].join(' ');
 
@@ -486,10 +583,11 @@ export async function analyzeBacktest({ result }) {
 
   let analysis;
   let fallbackUsed = false;
+  let fallbackReason = null;
 
   try {
     if (cfg.provider === 'llama') {
-      const res = await fetch(`${cfg.llamaBaseUrl}/v1/chat/completions`, {
+      const res = await fetchWithTimeout(`${cfg.llamaBaseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -503,7 +601,7 @@ export async function analyzeBacktest({ result }) {
             { role: 'user', content: prompt },
           ],
         }),
-      });
+      }, cfg.timeoutMs);
       if (!res.ok) throw new Error(`Llama server HTTP ${res.status}`);
       const json = await res.json();
       analysis = json.choices?.[0]?.message?.content;
@@ -524,8 +622,10 @@ export async function analyzeBacktest({ result }) {
       analysis = resp.text;
       if (!analysis) throw new Error('Empty Gemini analysis response');
     }
-  } catch {
+  } catch (err) {
     fallbackUsed = true;
+    fallbackReason = err.message;
+    logger.warn({ err }, 'AI analysis fell back to deterministic output');
     analysis = buildDeterministicAnalysis(result);
   }
 
@@ -535,5 +635,6 @@ export async function analyzeBacktest({ result }) {
     model,
     temperature: cfg.temperature,
     fallbackUsed,
+    fallbackReason,
   };
 }

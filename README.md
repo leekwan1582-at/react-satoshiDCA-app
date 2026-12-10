@@ -61,15 +61,15 @@
 | Layer | Technologies |
 |---|---|
 | **Frontend (`client/`)** | React 18, Vite 5, Bootstrap 5.3, Bootstrap Icons, Wouter (SPA routing), Jotai (atomic state), Axios (JWT interceptors), Chart.js + `react-chartjs-2`, `react-markdown` + `remark-gfm` |
-| **Backend (`server/`)** | Node.js (ESM), Express 4, `mysql2/promise` (connection pool), `ccxt` (BTC/USDT OHLCV seeder), `bcryptjs`, `jsonwebtoken`, `dotenv`, `cors`, `@google/genai`, OpenAI-compatible `llama.cpp` fetch |
+| **Backend (`server/`)** | Node.js (ESM), Express 4, `mysql2/promise` (connection pool), `ccxt` (BTC/USDT OHLCV seeder), `bcryptjs`, `jsonwebtoken`, `dotenv`, `cors`, `@google/genai`, OpenAI-compatible `llama.cpp` fetch, `pino` + `pino-http` (structured logging + request IDs) |
 | **Database** | MariaDB / MySQL (`users`, `market_candles`, `backtest_runs`, `chat_messages`) |
-| **Tooling & QA** | `concurrently`, `dependency-cruiser` (architecture rules + Mermaid graphs), ESLint, `node --test`, Vitest |
+| **Tooling & QA** | `concurrently`, `dependency-cruiser` (architecture rules + Mermaid graphs), ESLint, `node --test`, Vitest + Testing Library (jsdom), `pino-pretty` (dev logs) |
 
 ---
 
 ## Architecture
 
-Validated with `npm run arch:check` (`0` circular or layer violations across 64 modules).
+Validated with `npm run arch:check` (`0` circular or layer violations).
 
 ### Frontend Component & State Flow
 Source: [`docs/architectures/client-architecture-flow.mmd`](docs/architectures/client-architecture-flow.mmd)
@@ -285,6 +285,13 @@ LLM_PROVIDER=gemini
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.1-flash-lite
 LLM_TEMPERATURE=0.7
+LLM_TIMEOUT_MS=15000
+
+# Structured logging (pino): trace|debug|info|warn|error|silent
+LOG_LEVEL=info
+LOG_PRETTY=false
+# Optional NDJSON file sink (directory is created automatically); empty = stdout only
+LOG_FILE=
 ```
 
 ### 3. Initialize MariaDB & Seed Market Data
@@ -322,6 +329,7 @@ Try these in the **AI Strategy Assistant** panel:
 | `GET` | `/api/backtests/risk-edge` | Public | Dec 2017 peak protection & 4-year rule stats |
 | `GET` | `/api/backtests/history` | Required JWT | List authenticated user's saved runs |
 | `POST` | `/api/chat` | Optional JWT | Natural-language tool-calling assistant |
+| `GET` | `/api/chat/history` | Required JWT | Hydrate the authenticated user's chat transcript |
 | `POST` | `/api/chat/analyze` | Optional JWT | Grounded Markdown Model Analysis |
 
 ### Verification & Architecture Checks

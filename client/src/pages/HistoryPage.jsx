@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useAtom } from 'jotai';
 import api from '../services/api.js';
+import { getErrorMessage } from '../services/errorMessage.js';
 import { activeResultAtom, tokenAtom } from '../atoms/index.js';
 
 export default function HistoryPage() {
@@ -22,7 +23,7 @@ export default function HistoryPage() {
         const { data } = await api.get('/backtests/history');
         if (!ignore) setRuns(data.runs || []);
       } catch (err) {
-        if (!ignore) setError(err.response?.data?.error || 'Failed to load history.');
+        if (!ignore) setError(getErrorMessage(err, 'Failed to load history.'));
       } finally {
         if (!ignore) setLoading(false);
       }
@@ -47,7 +48,7 @@ export default function HistoryPage() {
         setLocation('/');
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not re-run selected backtest.');
+      setError(getErrorMessage(err, 'Could not re-run selected backtest.'));
     }
   };
 
@@ -56,7 +57,7 @@ export default function HistoryPage() {
       await api.delete(`/backtests/${id}`);
       setRuns((prev) => prev.filter((r) => r.id !== id));
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to delete run.');
+      setError(getErrorMessage(err, 'Failed to delete run.'));
     }
   };
 

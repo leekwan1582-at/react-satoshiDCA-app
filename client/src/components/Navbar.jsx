@@ -1,7 +1,14 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useAtom } from 'jotai';
-import { datasetMetaAtom, themeModeAtom, tokenAtom, userAtom } from '../atoms/index.js';
+import {
+  chatHistoryAtom,
+  datasetMetaAtom,
+  themeModeAtom,
+  tokenAtom,
+  userAtom,
+  WELCOME_MESSAGE,
+} from '../atoms/index.js';
 
 const THEME_CYCLE = ['system', 'dark', 'light'];
 
@@ -10,6 +17,7 @@ export default function Navbar() {
   const [themeMode, setThemeMode] = useAtom(themeModeAtom);
   const [token, setToken] = useAtom(tokenAtom);
   const [user, setUser] = useAtom(userAtom);
+  const [, setChatHistory] = useAtom(chatHistoryAtom);
   const [meta] = useAtom(datasetMetaAtom);
 
   useEffect(() => {
@@ -50,6 +58,7 @@ export default function Navbar() {
     }
     setToken(null);
     setUser(null);
+    setChatHistory([WELCOME_MESSAGE]);
     setLocation('/login');
   };
 

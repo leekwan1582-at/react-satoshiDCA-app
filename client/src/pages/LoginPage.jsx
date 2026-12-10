@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { useAtom } from 'jotai';
 import api from '../services/api.js';
+import { getErrorMessage } from '../services/errorMessage.js';
 import { tokenAtom, userAtom } from '../atoms/index.js';
 
 function readSavedEmail() {
@@ -42,7 +43,7 @@ export default function LoginPage({ defaultMode = 'login' }) {
       setUser(data.user);
       setLocation('/');
     } catch (err) {
-      setError(err.response?.data?.error || 'Authentication failed.');
+      setError(getErrorMessage(err, 'Authentication failed.'));
     } finally {
       setLoading(false);
     }
