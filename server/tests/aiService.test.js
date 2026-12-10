@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getLlmConfig, parsePromptFallback } from '../services/aiService.js';
+import { getLlmConfig, parsePromptFallback, analyzeBacktest } from '../services/aiService.js';
 
 test('getLlmConfig reads LLM_PROVIDER and clamps LLM_TEMPERATURE', () => {
   const prevProvider = process.env.LLM_PROVIDER;
@@ -36,4 +36,48 @@ test('parsePromptFallback routes single DCA, rolling DCA, and metric explanation
     tool: 'explain_metrics',
     args: { metricName: 'squeeze' },
   });
+});
+
+test('analyzeBacktest falls back deterministically when external LLM is unavailable', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevProvider = process.env.LLM_PROVIDER;
+  process.env.LLM_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'xxxx';
+
+  const res = await analyzeBacktest({
+    result: {
+      symbol: 'BTC/USDT',
+      strategy: 'fixed',
+      amount: 500,
+      freq: 'MS',
+      startDate: '2020-01-01',
+      endDate: '2024-01-01',
+      totalInvested: 24000,
+      finalValue: 48000,
+      totalReturnPct: 100,
+      lumpSumReturnPct: 120,
+      squeezePct: -20,
+      dollarSqueeze: -4800,
+      sharpe: 1.2,
+      sharpeSpread: -0.1,
+      dcaVolPct: 42,
+      lumpVolPct: 68,
+      dcaMaxDrawdownPct: -45,
+      lumpMaxDrawdownPct: -75,
+      dcaTimeUnderWaterPct: 60,
+      lumpTimeUnderWaterPct: 80,
+      avgPrice: 30000,
+      finalPrice: 45000,
+    },
+  });
+
+  assert.equal(res.fallbackUsed, true);
+  assert.equal(res.provider, 'gemini');
+  assert.ok(res.analysis.includes('Performance & Squeeze Verdict'));
+  assert.ok(res.analysis.includes('Risk & Drawdown Assessment'));
+
+  if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+  else process.env.GEMINI_API_KEY = prevKey;
+  if (prevProvider === undefined) delete process.env.LLM_PROVIDER;
+  else process.env.LLM_PROVIDER = prevProvider;
 });

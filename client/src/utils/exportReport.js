@@ -42,6 +42,52 @@ export function buildHtmlReport(result) {
 </html>`;
 }
 
+export function buildAnalysisMarkdown(result, analysisData) {
+  if (!analysisData?.analysis) return '';
+  return [
+    `# SatoshiDCA Model Analysis — ${result?.symbol || 'BTC/USDT'}`,
+    ``,
+    `- **Period:** ${result?.startDate || '—'} → ${result?.endDate || '—'}`,
+    `- **Strategy:** ${result?.strategy || 'fixed'} | **Freq:** ${result?.freq || 'MS'} | **Amount:** $${result?.amount || 0}`,
+    `- **Model:** ${analysisData.provider} / ${analysisData.model} (T=${analysisData.temperature})`,
+    ``,
+    analysisData.analysis,
+    ``,
+  ].join('\n');
+}
+
+export function buildAnalysisDoc(result, analysisData) {
+  if (!analysisData?.analysis) return '';
+  const escaped = analysisData.analysis
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/^###\s+(.+)$/gm, '<h3>$1</h3>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`(.+?)`/g, '<code>$1</code>')
+    .replace(/^- (.+)$/gm, '<li>$1</li>')
+    .replace(/\n\n/g, '<br/>');
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
+<head>
+  <meta charset="UTF-8" />
+  <title>SatoshiDCA Model Analysis</title>
+  <style>
+    body { font-family: Arial, sans-serif; line-height: 1.5; color: #1e293b; margin: 24px; }
+    h1 { font-size: 18pt; color: #0f172a; }
+    h3 { font-size: 13pt; margin-top: 14px; color: #0f172a; }
+    code { background: #f1f5f9; padding: 1px 4px; }
+  </style>
+</head>
+<body>
+  <h1>SatoshiDCA Model Analysis — ${result?.symbol || 'BTC/USDT'}</h1>
+  <p><strong>Period:</strong> ${result?.startDate || '—'} → ${result?.endDate || '—'} | <strong>Model:</strong> ${analysisData.provider} / ${analysisData.model}</p>
+  <div>${escaped}</div>
+</body>
+</html>`;
+}
+
 export function downloadTextFile(filename, content, mimeType) {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);

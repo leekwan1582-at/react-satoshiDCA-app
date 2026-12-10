@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { buildCsvContent, buildHtmlReport } from './utils/exportReport.js';
+import {
+  buildCsvContent,
+  buildHtmlReport,
+  buildAnalysisMarkdown,
+  buildAnalysisDoc,
+} from './utils/exportReport.js';
 
 const SAMPLE_RESULT = {
   symbol: 'BTC/USDT',
@@ -34,5 +39,21 @@ describe('SatoshiDCA export helpers', () => {
     expect(html).toContain('SatoshiDCA Backtest Report');
     expect(html).toContain('2020-01-01');
     expect(html).toContain('$12,000');
+  });
+
+  it('builds Markdown and Docs exports for AI Model Analysis', () => {
+    const analysisData = {
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-lite',
+      temperature: 0.7,
+      analysis: '### 1. Performance & Squeeze Verdict\n- **Squeeze:** +20%',
+    };
+    const md = buildAnalysisMarkdown(SAMPLE_RESULT, analysisData);
+    expect(md).toContain('# SatoshiDCA Model Analysis');
+    expect(md).toContain('### 1. Performance & Squeeze Verdict');
+
+    const doc = buildAnalysisDoc(SAMPLE_RESULT, analysisData);
+    expect(doc).toContain('xmlns:w="urn:schemas-microsoft-com:office:word"');
+    expect(doc).toContain('<h3>1. Performance &amp; Squeeze Verdict</h3>');
   });
 });

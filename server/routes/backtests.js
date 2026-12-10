@@ -14,6 +14,8 @@ router.post('/run', optionalJWT, async (req, res, next) => {
       mode = 'single',
       rollingWindow = '3y',
       rollingStep = '1y',
+      strategy = 'fixed',
+      initialCash = 0,
     } = req.body || {};
 
     if (mode === 'rolling') {
@@ -23,6 +25,8 @@ router.post('/run', optionalJWT, async (req, res, next) => {
         freq,
         rollingWindow,
         rollingStep,
+        strategy,
+        initialCash: Number(initialCash || 0),
       });
       return res.json({
         mode: 'rolling',
@@ -37,6 +41,8 @@ router.post('/run', optionalJWT, async (req, res, next) => {
       freq,
       startDate,
       endDate,
+      strategy,
+      initialCash: Number(initialCash || 0),
     });
     return res.json({ mode: 'single', result, rollingResults: null });
   } catch (err) {

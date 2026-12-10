@@ -31,8 +31,8 @@ export default function KpiGrid({ result }) {
     },
     {
       label: 'Squeeze (DCA - Lump)',
-      value: fmtPct(result.squeezePct),
-      sub: `Sharpe ${Number(result.sharpe || 0).toFixed(3)} • DD ${result.dcaMaxDrawdownPct ?? 0}% vs ${result.lumpMaxDrawdownPct ?? 0}%`,
+      value: `${fmtPct(result.squeezePct)} (${result.dollarSqueeze >= 0 ? '+' : ''}${fmtUsd(result.dollarSqueeze)})`,
+      sub: `Sharpe ${Number(result.sharpe || 0).toFixed(2)} (Δ ${result.sharpeSpread >= 0 ? '+' : ''}${Number(result.sharpeSpread || 0).toFixed(2)}) • DD ${result.dcaMaxDrawdownPct ?? 0}%`,
       cls: result.squeezePct >= 0 ? 'text-success' : 'text-warning',
     },
   ];
