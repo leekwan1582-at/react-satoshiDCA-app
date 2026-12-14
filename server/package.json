@@ -23,5 +23,11 @@
   },
   "devDependencies": {
     "pino-pretty": "^13.2.0"
+  },
+  "allowScripts": {
+    "@google/genai@1.52.0": true,
+    "bufferutil@4.1.0": true,
+    "ccxt@4.5.97": true,
+    "protobufjs@7.6.6": true
   }
 }

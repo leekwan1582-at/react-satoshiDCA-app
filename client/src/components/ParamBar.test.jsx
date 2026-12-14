@@ -39,4 +39,18 @@ describe('ParamBar', () => {
       endDate: null,
     });
   });
+
+  it('supports controlled mode and notifies onModeChange', () => {
+    const onModeChange = vi.fn();
+    const onRun = vi.fn();
+    render(
+      <ParamBar loading={false} mode="rolling" onModeChange={onModeChange} onRunBacktest={onRun} />
+    );
+
+    const modeSelect = screen.getAllByRole('combobox')[0];
+    expect(modeSelect.value).toBe('rolling');
+
+    fireEvent.change(modeSelect, { target: { value: 'single' } });
+    expect(onModeChange).toHaveBeenCalledWith('single');
+  });
 });

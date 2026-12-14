@@ -321,6 +321,30 @@ export function runDca(
   };
 }
 
+function round2(n) {
+  return Number(Number(n || 0).toFixed(2));
+}
+
+function computeMedian(nums) {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function summarizeRollingWindow(win) {
+  if (!win) return null;
+  return {
+    windowIndex: win.windowIndex,
+    period: win.period,
+    totalReturnPct: round2(win.totalReturnPct),
+    lumpSumReturnPct: round2(win.lumpSumReturnPct),
+    squeezePct: round2(win.squeezePct),
+    sharpe: round2(win.sharpe),
+    dcaMaxDrawdownPct: round2(win.dcaMaxDrawdownPct),
+  };
+}
+
 /**
  * Runs rolling-window DCA backtests across the dataset.
  */
@@ -335,8 +359,44 @@ export function runRolling(
     strategy = 'fixed',
   } = {}
 ) {
+  const meta = {
+    symbol: 'BTC/USDT',
+    amount: Number(amount),
+    freq,
+    initialCash: Number(initialCash || 0),
+    strategy,
+    rollingWindow,
+    rollingStep,
+  };
+
   if (!Array.isArray(candles) || candles.length === 0) {
-    return { windows: [], summary: { totalWindows: 0, dcaBeatLumpSum: 0 } };
+    return {
+      ...meta,
+      windows: [],
+      summary: {
+        totalWindows: 0,
+        dcaBeatLumpSum: 0,
+        dcaBeatLumpSumPct: 0,
+        profitableWindows: 0,
+        winRatePct: 0,
+        worstReturnPct: 0,
+        bestReturnPct: 0,
+        medianReturnPct: 0,
+        avgReturnPct: 0,
+        medianLumpReturnPct: 0,
+        bestSqueezePct: 0,
+        worstSqueezePct: 0,
+        avgSharpe: 0,
+        minSharpe: 0,
+        maxSharpe: 0,
+        avgDcaMaxDrawdownPct: 0,
+        avgLumpMaxDrawdownPct: 0,
+        worstMaxDrawdownPct: 0,
+        worstWindow: null,
+        bestWindow: null,
+        bestSqueezeWindow: null,
+      },
+    };
   }
 
   const sorted = [...candles].sort((a, b) => a.candleDate.localeCompare(b.candleDate));
@@ -356,32 +416,63 @@ export function runRolling(
     idx += 1;
     const result = runDca(sorted, { amount, freq, startDate: ws, endDate: we, initialCash, strategy });
     if (result) {
+      const { equityCurve: _ec, yearBreakdown: _yb, ...metrics } = result;
       windows.push({
         windowIndex: idx,
         period: `${ws} → ${we}`,
-        ...result,
+        ...metrics,
       });
     }
   }
 
+  const totalWindows = windows.length;
   const dcaBeatLumpSum = windows.filter((w) => w.totalReturnPct >= w.lumpSumReturnPct).length;
   const profitableWindows = windows.filter((w) => w.totalReturnPct > 0).length;
-  const worstReturnPct =
-    windows.length > 0 ? Math.min(...windows.map((w) => w.totalReturnPct)) : 0;
-  const bestSqueezePct =
-    windows.length > 0 ? Math.max(...windows.map((w) => w.squeezePct)) : 0;
+
+  let worstWindow = null;
+  let bestWindow = null;
+  let bestSqueezeWindow = null;
+
+  for (const w of windows) {
+    if (!worstWindow || w.totalReturnPct < worstWindow.totalReturnPct) worstWindow = w;
+    if (!bestWindow || w.totalReturnPct > bestWindow.totalReturnPct) bestWindow = w;
+    if (!bestSqueezeWindow || w.squeezePct > bestSqueezeWindow.squeezePct) bestSqueezeWindow = w;
+  }
+
+  const returns = windows.map((w) => Number(w.totalReturnPct || 0));
+  const lumpReturns = windows.map((w) => Number(w.lumpSumReturnPct || 0));
+  const squeezes = windows.map((w) => Number(w.squeezePct || 0));
+  const sharpes = windows.map((w) => Number(w.sharpe || 0));
+  const dcaDrawdowns = windows.map((w) => Number(w.dcaMaxDrawdownPct || 0));
+  const lumpDrawdowns = windows.map((w) => Number(w.lumpMaxDrawdownPct || 0));
+
+  const mean = (arr) => (arr.length ? arr.reduce((acc, v) => acc + v, 0) / arr.length : 0);
 
   return {
-    rollingWindow,
-    rollingStep,
+    ...meta,
     windows,
     summary: {
-      totalWindows: windows.length,
+      totalWindows,
       dcaBeatLumpSum,
+      dcaBeatLumpSumPct: totalWindows > 0 ? Number(((dcaBeatLumpSum / totalWindows) * 100).toFixed(1)) : 0,
       profitableWindows,
-      winRatePct: windows.length > 0 ? Number(((profitableWindows / windows.length) * 100).toFixed(1)) : 0,
-      worstReturnPct: Number(worstReturnPct.toFixed(2)),
-      bestSqueezePct: Number(bestSqueezePct.toFixed(2)),
+      winRatePct: totalWindows > 0 ? Number(((profitableWindows / totalWindows) * 100).toFixed(1)) : 0,
+      worstReturnPct: totalWindows > 0 ? round2(Math.min(...returns)) : 0,
+      bestReturnPct: totalWindows > 0 ? round2(Math.max(...returns)) : 0,
+      medianReturnPct: round2(computeMedian(returns)),
+      avgReturnPct: round2(mean(returns)),
+      medianLumpReturnPct: round2(computeMedian(lumpReturns)),
+      bestSqueezePct: totalWindows > 0 ? round2(Math.max(...squeezes)) : 0,
+      worstSqueezePct: totalWindows > 0 ? round2(Math.min(...squeezes)) : 0,
+      avgSharpe: round2(mean(sharpes)),
+      minSharpe: totalWindows > 0 ? round2(Math.min(...sharpes)) : 0,
+      maxSharpe: totalWindows > 0 ? round2(Math.max(...sharpes)) : 0,
+      avgDcaMaxDrawdownPct: round2(mean(dcaDrawdowns)),
+      avgLumpMaxDrawdownPct: round2(mean(lumpDrawdowns)),
+      worstMaxDrawdownPct: totalWindows > 0 ? round2(Math.min(...dcaDrawdowns)) : 0,
+      worstWindow: summarizeRollingWindow(worstWindow),
+      bestWindow: summarizeRollingWindow(bestWindow),
+      bestSqueezeWindow: summarizeRollingWindow(bestSqueezeWindow),
     },
   };
 }

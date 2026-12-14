@@ -21,6 +21,7 @@ function readJsonStorage(key, fallback) {
 export const tokenAtom = atom(readStorage('satoshi_jwt', null));
 export const userAtom = atom(readJsonStorage('satoshi_user', null));
 export const themeModeAtom = atom(readStorage('satoshi_theme', 'system'));
+export const activeModeAtom = atom('single');
 export const activeResultAtom = atom(null);
 export const rollingResultsAtom = atom(null);
 export const WELCOME_MESSAGE = {

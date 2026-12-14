@@ -3,6 +3,7 @@ import { useAtom } from 'jotai';
 import api from '../services/api.js';
 import { getErrorMessage } from '../services/errorMessage.js';
 import {
+  activeModeAtom,
   activeResultAtom,
   chatHistoryAtom,
   datasetMetaAtom,
@@ -18,16 +19,27 @@ import AiAnalysisPanel from '../components/AiAnalysisPanel.jsx';
 import YearBreakdownTable from '../components/YearBreakdownTable.jsx';
 import RollingTable from '../components/RollingTable.jsx';
 import RiskEdgeCallout from '../components/RiskEdgeCallout.jsx';
-import { buildCsvContent, buildHtmlReport, downloadTextFile } from '../utils/exportReport.js';
+import {
+  buildCsvContent,
+  buildHtmlReport,
+  buildRollingCsvContent,
+  buildRollingHtmlReport,
+  downloadTextFile,
+} from '../utils/exportReport.js';
+
+function omitKeys(obj, keys) {
+  return Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k)));
+}
 
 export default function TerminalPage() {
+  const [activeMode, setActiveMode] = useAtom(activeModeAtom);
   const [activeResult, setActiveResult] = useAtom(activeResultAtom);
   const [rollingResults, setRollingResults] = useAtom(rollingResultsAtom);
   const [chatHistory, setChatHistory] = useAtom(chatHistoryAtom);
   const [token] = useAtom(tokenAtom);
   const [, setDatasetMeta] = useAtom(datasetMetaAtom);
 
-  const [activeTab, setActiveTab] = useState('equity');
+  const [activeTab, setActiveTab] = useState(activeMode === 'rolling' ? 'rolling' : 'equity');
   const [riskInsights, setRiskInsights] = useState(null);
   const [analysisData, setAnalysisData] = useState(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
@@ -57,8 +69,20 @@ export default function TerminalPage() {
     };
   }, [setDatasetMeta]);
 
+  const isRolling = activeMode === 'rolling';
+  const hasRollingData = Boolean(
+    rollingResults && Array.isArray(rollingResults.windows) && rollingResults.windows.length > 0
+  );
+  const currentTab = isRolling
+    ? activeTab === 'analysis'
+      ? 'analysis'
+      : 'rolling'
+    : activeTab === 'rolling'
+      ? 'equity'
+      : activeTab;
+
   useEffect(() => {
-    if (activeResult) return undefined;
+    if (activeResult || activeMode !== 'single') return undefined;
     let ignore = false;
     (async () => {
       try {
@@ -84,7 +108,7 @@ export default function TerminalPage() {
     return () => {
       ignore = true;
     };
-  }, [activeResult, setActiveResult]);
+  }, [activeResult, activeMode, setActiveResult]);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -111,6 +135,14 @@ export default function TerminalPage() {
     };
   }, [token, setChatHistory]);
 
+  const handleModeChange = (nextMode) => {
+    setActiveMode(nextMode);
+    setAnalysisData(null);
+    setAnalysisError('');
+    setErrorMsg('');
+    setActiveTab(nextMode === 'rolling' ? 'rolling' : 'equity');
+  };
+
   const handleRunBacktest = async (params) => {
     setErrorMsg('');
     setAnalysisData(null);
@@ -118,12 +150,14 @@ export default function TerminalPage() {
     setLoadingBacktest(true);
     try {
       const { data } = await api.post('/backtests/run', params);
-      if (data.result) setActiveResult(data.result);
-      if (data.rollingResults) {
-        setRollingResults(data.rollingResults);
+      if (data.rollingResults || params.mode === 'rolling') {
+        setActiveMode('rolling');
+        setRollingResults(data.rollingResults || null);
         setActiveTab('rolling');
       } else {
-        setRollingResults(null);
+        setActiveMode('single');
+        if (data.result) setActiveResult(data.result);
+        setActiveTab((prev) => (prev === 'rolling' ? 'equity' : prev));
       }
     } catch (err) {
       setErrorMsg(getErrorMessage(err, 'Backtest failed.'));
@@ -147,10 +181,18 @@ export default function TerminalPage() {
       };
       setChatHistory((prev) => [...prev, aiMsg]);
 
-      if (data.result) setActiveResult(data.result);
       if (data.rollingResults) {
+        setActiveMode('rolling');
         setRollingResults(data.rollingResults);
+        setAnalysisData(null);
+        setAnalysisError('');
         setActiveTab('rolling');
+      } else if (data.result) {
+        setActiveMode('single');
+        setActiveResult(data.result);
+        setAnalysisData(null);
+        setAnalysisError('');
+        setActiveTab((prev) => (prev === 'rolling' ? 'equity' : prev));
       }
     } catch (err) {
       const msg = getErrorMessage(err, 'Chat request failed.');
@@ -163,19 +205,25 @@ export default function TerminalPage() {
     }
   };
 
-  const handleSelectRollingWindow = (win) => {
-    setActiveResult(win);
-    setAnalysisData(null);
-    setAnalysisError('');
-    setActiveTab('equity');
-  };
-
   const handleRunAnalysis = async () => {
-    if (!activeResult) return;
+    if (isRolling) {
+      if (!hasRollingData) return;
+    } else if (!activeResult) {
+      return;
+    }
+
     setAnalysisError('');
     setLoadingAnalysis(true);
     try {
-      const { data } = await api.post('/chat/analyze', { result: activeResult });
+      const payload = isRolling
+        ? {
+            rollingResults: {
+              ...rollingResults,
+              windows: rollingResults.windows.map((w) => omitKeys(w, ['equityCurve', 'yearBreakdown'])),
+            },
+          }
+        : { result: omitKeys(activeResult, ['equityCurve']) };
+      const { data } = await api.post('/chat/analyze', payload);
       setAnalysisData(data);
     } catch (err) {
       setAnalysisError(getErrorMessage(err, 'Failed to generate AI analysis.'));
@@ -206,114 +254,171 @@ export default function TerminalPage() {
           </div>
         )}
 
-        <ParamBar loading={loadingBacktest} onRunBacktest={handleRunBacktest} />
-        <KpiGrid result={activeResult} />
+        <ParamBar
+          loading={loadingBacktest}
+          mode={activeMode}
+          onModeChange={handleModeChange}
+          onRunBacktest={handleRunBacktest}
+        />
+        <KpiGrid
+          mode={activeMode}
+          result={activeResult}
+          rollingResults={rollingResults}
+        />
 
         <div className="card shadow-sm">
           <div className="card-header d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
             <ul className="nav nav-pills card-header-pills small">
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link py-1 px-2 ${activeTab === 'equity' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('equity')}
-                >
-                  <i className="bi bi-graph-up me-1"></i>Equity Curve
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link py-1 px-2 ${activeTab === 'years' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('years')}
-                >
-                  <i className="bi bi-calendar3 me-1"></i>Year Breakdown
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link py-1 px-2 ${activeTab === 'drawdown' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('drawdown')}
-                >
-                  <i className="bi bi-graph-down-arrow me-1"></i>Drawdown
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link py-1 px-2 ${activeTab === 'analysis' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('analysis')}
-                >
-                  <i className="bi bi-stars me-1"></i>AI Analysis
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link py-1 px-2 ${activeTab === 'rolling' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('rolling')}
-                >
-                  <i className="bi bi-layers me-1"></i>Rolling Windows
-                </button>
-              </li>
+              {isRolling ? (
+                <>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'rolling' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('rolling')}
+                    >
+                      <i className="bi bi-layers me-1"></i>Rolling Windows
+                    </button>
+                  </li>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'analysis' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('analysis')}
+                    >
+                      <i className="bi bi-stars me-1"></i>AI Analysis
+                    </button>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'equity' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('equity')}
+                    >
+                      <i className="bi bi-graph-up me-1"></i>Equity Curve
+                    </button>
+                  </li>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'years' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('years')}
+                    >
+                      <i className="bi bi-calendar3 me-1"></i>Year Breakdown
+                    </button>
+                  </li>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'drawdown' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('drawdown')}
+                    >
+                      <i className="bi bi-graph-down-arrow me-1"></i>Drawdown
+                    </button>
+                  </li>
+                  <li className="nav-item">
+                    <button
+                      type="button"
+                      className={`nav-link py-1 px-2 ${currentTab === 'analysis' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('analysis')}
+                    >
+                      <i className="bi bi-stars me-1"></i>AI Analysis
+                    </button>
+                  </li>
+                </>
+              )}
             </ul>
 
-            {activeResult && (
-              <div className="d-flex gap-1">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary py-0 px-2"
-                  onClick={() =>
-                    downloadTextFile(
-                      `satoshidca_${activeResult.startDate}_${activeResult.endDate}.csv`,
-                      buildCsvContent(activeResult),
-                      'text/csv'
-                    )
-                  }
-                >
-                  <i className="bi bi-filetype-csv me-1"></i>CSV
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary py-0 px-2"
-                  onClick={() =>
-                    downloadTextFile(
-                      `satoshidca_report_${activeResult.startDate}_${activeResult.endDate}.html`,
-                      buildHtmlReport(activeResult),
-                      'text/html'
-                    )
-                  }
-                >
-                  <i className="bi bi-file-earmark-code me-1"></i>HTML
-                </button>
-              </div>
+            {isRolling ? (
+              hasRollingData && (
+                <div className="d-flex gap-1">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                    onClick={() =>
+                      downloadTextFile(
+                        `satoshidca_rolling_${rollingResults.rollingWindow}_${rollingResults.rollingStep}.csv`,
+                        buildRollingCsvContent(rollingResults),
+                        'text/csv'
+                      )
+                    }
+                  >
+                    <i className="bi bi-filetype-csv me-1"></i>CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                    onClick={() =>
+                      downloadTextFile(
+                        `satoshidca_rolling_${rollingResults.rollingWindow}_${rollingResults.rollingStep}.html`,
+                        buildRollingHtmlReport(rollingResults),
+                        'text/html'
+                      )
+                    }
+                  >
+                    <i className="bi bi-file-earmark-code me-1"></i>HTML
+                  </button>
+                </div>
+              )
+            ) : (
+              activeResult && (
+                <div className="d-flex gap-1">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                    onClick={() =>
+                      downloadTextFile(
+                        `satoshidca_${activeResult.startDate}_${activeResult.endDate}.csv`,
+                        buildCsvContent(activeResult),
+                        'text/csv'
+                      )
+                    }
+                  >
+                    <i className="bi bi-filetype-csv me-1"></i>CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary py-0 px-2"
+                    onClick={() =>
+                      downloadTextFile(
+                        `satoshidca_report_${activeResult.startDate}_${activeResult.endDate}.html`,
+                        buildHtmlReport(activeResult),
+                        'text/html'
+                      )
+                    }
+                  >
+                    <i className="bi bi-file-earmark-code me-1"></i>HTML
+                  </button>
+                </div>
+              )
             )}
           </div>
 
           <div className="card-body">
-            {activeTab === 'equity' && (
+            {!isRolling && currentTab === 'equity' && (
               <EquityChart result={activeResult} equityCurve={activeResult?.equityCurve} />
             )}
-            {activeTab === 'years' && (
+            {!isRolling && currentTab === 'years' && (
               <YearBreakdownTable rows={activeResult?.yearBreakdown} />
             )}
-            {activeTab === 'drawdown' && (
+            {!isRolling && currentTab === 'drawdown' && (
               <DrawdownChart result={activeResult} />
             )}
-            {activeTab === 'analysis' && (
+            {isRolling && currentTab === 'rolling' && (
+              <RollingTable rollingResults={rollingResults} />
+            )}
+            {currentTab === 'analysis' && (
               <AiAnalysisPanel
+                mode={activeMode}
                 result={activeResult}
+                rollingResults={rollingResults}
                 analysisData={analysisData}
                 loading={loadingAnalysis}
                 error={analysisError}
                 onRunAnalysis={handleRunAnalysis}
-              />
-            )}
-            {activeTab === 'rolling' && (
-              <RollingTable
-                rollingResults={rollingResults}
-                onSelectRollingWindow={handleSelectRollingWindow}
               />
             )}
           </div>
