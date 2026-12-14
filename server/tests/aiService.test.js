@@ -148,6 +148,91 @@ test('analyzeBacktest falls back deterministically when external LLM is unavaila
   assert.match(res.fallbackReason, /GEMINI_API_KEY is not configured/);
   assert.ok(res.analysis.includes('Performance & Squeeze Verdict'));
   assert.ok(res.analysis.includes('Risk & Drawdown Assessment'));
+  assert.ok(res.analysis.includes('Summary & Conclusion'));
+  assert.equal(res.verdict.status, 'working');
+  assert.equal(res.verdict.label, 'DCA Strategy Working');
+  assert.equal(res.verdict.symbol, 'BTC/USDT');
+
+  if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+  else process.env.GEMINI_API_KEY = prevKey;
+  if (prevProvider === undefined) delete process.env.LLM_PROVIDER;
+  else process.env.LLM_PROVIDER = prevProvider;
+});
+
+test('analyzeBacktest supports rollingResults with rolling-specific deterministic fallback', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevProvider = process.env.LLM_PROVIDER;
+  process.env.LLM_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'xxxx';
+
+  const res = await analyzeBacktest({
+    rollingResults: {
+      symbol: 'BTC/USDT',
+      amount: 500,
+      freq: 'MS',
+      rollingWindow: '3y',
+      rollingStep: '1y',
+      windows: [
+        {
+          windowIndex: 1,
+          period: '2017-08-17 → 2020-08-17',
+          totalReturnPct: 81.92,
+          lumpSumReturnPct: 186.6,
+          squeezePct: -104.68,
+          sharpe: 0.7,
+          dcaMaxDrawdownPct: -42,
+          lumpMaxDrawdownPct: -80,
+        },
+        {
+          windowIndex: 2,
+          period: '2021-08-17 → 2024-08-17',
+          totalReturnPct: 83.13,
+          lumpSumReturnPct: 33.1,
+          squeezePct: 50.03,
+          sharpe: 0.38,
+          dcaMaxDrawdownPct: -35,
+          lumpMaxDrawdownPct: -72,
+        },
+      ],
+    },
+  });
+
+  assert.equal(res.fallbackUsed, true);
+  assert.ok(res.analysis.includes('Consistency & Entry-Timing Resilience'));
+  assert.ok(res.analysis.includes('DCA vs. Lump-Sum Across Market Regimes'));
+  assert.ok(res.analysis.includes('Actionable Rolling Experiments'));
+  assert.ok(res.analysis.includes('Summary & Conclusion'));
+  assert.ok(res.analysis.includes('2021-08-17 → 2024-08-17'));
+  assert.equal(res.verdict.status, 'working');
+  assert.equal(res.verdict.label, 'DCA Strategy Working');
+  assert.equal(res.verdict.symbol, 'BTC/USDT');
+
+  const failingRes = await analyzeBacktest({
+    rollingResults: {
+      symbol: 'ALT/USDT',
+      amount: 500,
+      freq: 'MS',
+      rollingWindow: '3y',
+      rollingStep: '1y',
+      windows: [
+        {
+          windowIndex: 1,
+          period: '2021-01-01 → 2024-01-01',
+          totalReturnPct: -25,
+          lumpSumReturnPct: -15,
+          squeezePct: -10,
+          sharpe: -0.3,
+          dcaMaxDrawdownPct: -85,
+          lumpMaxDrawdownPct: -75,
+        },
+      ],
+    },
+  });
+
+  assert.equal(failingRes.verdict.status, 'not_working');
+  assert.equal(failingRes.verdict.label, 'DCA Strategy Not Working');
+  assert.equal(failingRes.verdict.symbol, 'ALT/USDT');
+  assert.ok(failingRes.analysis.includes('DCA Strategy Not Working'));
 
   if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
   else process.env.GEMINI_API_KEY = prevKey;

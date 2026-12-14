@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
-export default function ParamBar({ loading, onRunBacktest }) {
-  const [mode, setMode] = useState('single');
+export default function ParamBar({ loading, onRunBacktest, mode: controlledMode, onModeChange }) {
+  const [uncontrolledMode, setUncontrolledMode] = useState('single');
+  const mode = controlledMode ?? uncontrolledMode;
   const [amount, setAmount] = useState(500);
   const [initialCash, setInitialCash] = useState(0);
   const [freq, setFreq] = useState('MS');
@@ -9,6 +10,13 @@ export default function ParamBar({ loading, onRunBacktest }) {
   const [endDate, setEndDate] = useState('2024-12-31');
   const [rollingWindow, setRollingWindow] = useState('3y');
   const [rollingStep, setRollingStep] = useState('1y');
+
+  const handleModeChange = (nextMode) => {
+    if (controlledMode === undefined) {
+      setUncontrolledMode(nextMode);
+    }
+    onModeChange?.(nextMode);
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -34,7 +42,7 @@ export default function ParamBar({ loading, onRunBacktest }) {
             <select
               className="form-select form-select-sm"
               value={mode}
-              onChange={(e) => setMode(e.target.value)}
+              onChange={(e) => handleModeChange(e.target.value)}
             >
               <option value="single">Single Run (Compare)</option>
               <option value="rolling">Rolling</option>

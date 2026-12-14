@@ -101,7 +101,7 @@ router.post('/run', optionalJWT, async (req, res, next) => {
       });
       return res.json({
         mode: 'rolling',
-        result: rolling.windows[rolling.windows.length - 1] || null,
+        result: null,
         rollingResults: rolling,
       });
     }

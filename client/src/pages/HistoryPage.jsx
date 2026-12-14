@@ -3,10 +3,11 @@ import { Link, useLocation } from 'wouter';
 import { useAtom } from 'jotai';
 import api from '../services/api.js';
 import { getErrorMessage } from '../services/errorMessage.js';
-import { activeResultAtom, tokenAtom } from '../atoms/index.js';
+import { activeModeAtom, activeResultAtom, tokenAtom } from '../atoms/index.js';
 
 export default function HistoryPage() {
   const [token] = useAtom(tokenAtom);
+  const [, setActiveMode] = useAtom(activeModeAtom);
   const [, setActiveResult] = useAtom(activeResultAtom);
   const [, setLocation] = useLocation();
 
@@ -44,6 +45,7 @@ export default function HistoryPage() {
         endDate: run.endDate,
       });
       if (data.result) {
+        setActiveMode('single');
         setActiveResult(data.result);
         setLocation('/');
       }

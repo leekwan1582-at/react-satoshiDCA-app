@@ -33,7 +33,7 @@ app.use(
     customSuccessMessage: (req, res) => `${req.method} ${req.url} ${res.statusCode}`,
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (_req, res) => {
   const llm = getLlmConfig();

@@ -105,6 +105,49 @@ test('POST /api/chat/analyze rejects a missing result with 400', async () => {
   const { status, data } = await request('POST', '/api/chat/analyze', { body: {} });
   assert.equal(status, 400);
   assert.match(data.error, /result/i);
+
+  const emptyRolling = await request('POST', '/api/chat/analyze', {
+    body: { rollingResults: { windows: [] } },
+  });
+  assert.equal(emptyRolling.status, 400);
+  assert.match(emptyRolling.data.error, /result/i);
+});
+
+test('POST /api/chat/analyze analyzes rollingResults payloads', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevProvider = process.env.LLM_PROVIDER;
+  process.env.LLM_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'xxxx';
+
+  try {
+    const { status, data } = await request('POST', '/api/chat/analyze', {
+      body: {
+        rollingResults: {
+          rollingWindow: '3y',
+          rollingStep: '1y',
+          windows: [
+            {
+              windowIndex: 1,
+              period: '2020-01-01 → 2023-01-01',
+              totalReturnPct: 25,
+              lumpSumReturnPct: 10,
+              squeezePct: 15,
+              sharpe: 0.8,
+              dcaMaxDrawdownPct: -40,
+              lumpMaxDrawdownPct: -75,
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(status, 200);
+    assert.ok(data.analysis.includes('Consistency & Entry-Timing Resilience'));
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+    if (prevProvider === undefined) delete process.env.LLM_PROVIDER;
+    else process.env.LLM_PROVIDER = prevProvider;
+  }
 });
 
 test('GET /api/chat/history requires authentication', async () => {

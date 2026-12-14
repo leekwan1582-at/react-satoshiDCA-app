@@ -227,8 +227,7 @@ async function executeToolCall(name, args, userId) {
       userId: null,
       ...params,
     });
-    const lastWin = rolling.windows[rolling.windows.length - 1] || null;
-    return { result: lastWin, rollingResults: rolling, toolOutput: rolling.summary };
+    return { result: null, rollingResults: rolling, toolOutput: rolling.summary };
   }
 
   if (name === 'explain_metrics') {
@@ -447,9 +446,10 @@ export async function handleChat({ userId = null, message }) {
   }
 
   if (userId) {
-    const runToSave = outcome.result
+    const persistedWin = outcome.rollingResults?.windows?.at(-1) || outcome.result;
+    const runToSave = persistedWin
       ? {
-          ...outcome.result,
+          ...persistedWin,
           mode: outcome.rollingResults ? 'rolling' : 'single',
         }
       : null;
@@ -483,12 +483,49 @@ export async function getChatHistory(userId) {
   return backtestRepo.listChatMessages(userId);
 }
 
+function computeSingleVerdict(result) {
+  const symbol = result.symbol || 'BTC/USDT';
+  const totalReturnPct = Number(result.totalReturnPct || 0);
+  const squeezePct = Number(result.squeezePct || 0);
+  const sharpe = Number(result.sharpe || 0);
+  const ddCushion = Number(
+    (Math.abs(result.lumpMaxDrawdownPct || 0) - Math.abs(result.dcaMaxDrawdownPct || 0)).toFixed(2)
+  );
+
+  let status = 'not_working';
+  let label = 'DCA Strategy Not Working';
+  if (totalReturnPct > 0 && (squeezePct >= 0 || ddCushion > 0 || sharpe >= 0.5)) {
+    status = 'working';
+    label = 'DCA Strategy Working';
+  } else if (totalReturnPct > 0 || squeezePct > 0 || ddCushion > 0) {
+    status = 'mixed';
+    label = 'DCA Strategy Mixed / Conditional';
+  }
+
+  const returnStr = `${totalReturnPct >= 0 ? '+' : ''}${totalReturnPct.toFixed(2)}%`;
+  const squeezeStr = `${squeezePct >= 0 ? '+' : ''}${squeezePct.toFixed(2)}%`;
+  const cushionStr = `${ddCushion >= 0 ? `+${ddCushion}` : ddCushion} pts`;
+  const periodStr = `${result.startDate || 'start'} → ${result.endDate || 'end'}`;
+
+  let summary;
+  if (status === 'working') {
+    summary = `On ${symbol} (${periodStr}), DCA delivered ${returnStr} with ${squeezeStr} Squeeze vs. Lump-Sum and a ${cushionStr} max-drawdown cushion, confirming the strategy worked for this window.`;
+  } else if (status === 'mixed') {
+    summary = `On ${symbol} (${periodStr}), DCA produced ${returnStr} (${squeezeStr} Squeeze, ${cushionStr} drawdown cushion), showing partial/conditional effectiveness depending on entry timing.`;
+  } else {
+    summary = `On ${symbol} (${periodStr}), DCA finished at ${returnStr} (${squeezeStr} Squeeze, ${cushionStr} drawdown cushion), indicating the strategy did not work over this window.`;
+  }
+
+  return { status, label, symbol, summary };
+}
+
 function buildDeterministicAnalysis(result) {
   const sqPos = Number(result.squeezePct) >= 0;
   const ddCushion = Number(
     (Math.abs(result.lumpMaxDrawdownPct || 0) - Math.abs(result.dcaMaxDrawdownPct || 0)).toFixed(2)
   );
   const sharpeWinner = Number(result.sharpeSpread || 0) >= 0 ? 'DCA' : 'Lump-Sum';
+  const verdict = computeSingleVerdict(result);
 
   const cmp = result.comparison;
   const compareTable =
@@ -518,68 +555,289 @@ function buildDeterministicAnalysis(result) {
     result.strategy === 'dip'
       ? `- **Smart Dip (1.5x/2x)** is active. Compare against **Fixed DCA** or add a **10–25% Initial Seed ($)** to see if early exposure improves Squeeze.`
       : `- Try adding an **Initial Seed ($)** in the parameter bar to deploy capital on day 1 and lower your average cost basis (**$${Number(result.avgPrice).toLocaleString()}**) during pullbacks. **Smart Dip (1.5x/2x)** is always shown for comparison in the Strategy table.`,
+    ``,
+    `### 4. Summary & Conclusion`,
+    `- **Verdict (${verdict.symbol}):** **${verdict.label}**`,
+    `- ${verdict.summary}`,
+  ].join('\n');
+}
+
+function round2(n) {
+  return Number(Number(n || 0).toFixed(2));
+}
+
+function computeMedian(nums) {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function compactWindow(w) {
+  if (!w) return null;
+  return {
+    windowIndex: w.windowIndex,
+    period: w.period,
+    totalReturnPct: round2(w.totalReturnPct),
+    lumpSumReturnPct: round2(w.lumpSumReturnPct),
+    squeezePct: round2(w.squeezePct),
+    sharpe: round2(w.sharpe),
+    dcaMaxDrawdownPct: round2(w.dcaMaxDrawdownPct),
+  };
+}
+
+function computeRollingStats(rollingResults) {
+  const windows = Array.isArray(rollingResults?.windows) ? rollingResults.windows : [];
+  const provided = rollingResults?.summary || {};
+  const totalWindows = windows.length;
+
+  const returns = windows.map((w) => Number(w.totalReturnPct || 0));
+  const lumpReturns = windows.map((w) => Number(w.lumpSumReturnPct || 0));
+  const squeezes = windows.map((w) => Number(w.squeezePct || 0));
+  const sharpes = windows.map((w) => Number(w.sharpe || 0));
+  const dcaDrawdowns = windows.map((w) => Number(w.dcaMaxDrawdownPct || 0));
+  const lumpDrawdowns = windows.map((w) => Number(w.lumpMaxDrawdownPct || 0));
+  const mean = (arr) => (arr.length ? arr.reduce((acc, v) => acc + v, 0) / arr.length : 0);
+
+  let worstWindow = null;
+  let bestWindow = null;
+  let bestSqueezeWindow = null;
+  for (const w of windows) {
+    if (!worstWindow || Number(w.totalReturnPct || 0) < Number(worstWindow.totalReturnPct || 0)) worstWindow = w;
+    if (!bestWindow || Number(w.totalReturnPct || 0) > Number(bestWindow.totalReturnPct || 0)) bestWindow = w;
+    if (!bestSqueezeWindow || Number(w.squeezePct || 0) > Number(bestSqueezeWindow.squeezePct || 0)) bestSqueezeWindow = w;
+  }
+
+  const dcaBeatLumpSum =
+    provided.dcaBeatLumpSum ?? windows.filter((w) => Number(w.totalReturnPct || 0) >= Number(w.lumpSumReturnPct || 0)).length;
+  const profitableWindows =
+    provided.profitableWindows ?? windows.filter((w) => Number(w.totalReturnPct || 0) > 0).length;
+
+  return {
+    totalWindows: provided.totalWindows ?? totalWindows,
+    dcaBeatLumpSum,
+    dcaBeatLumpSumPct:
+      provided.dcaBeatLumpSumPct ?? (totalWindows > 0 ? Number(((dcaBeatLumpSum / totalWindows) * 100).toFixed(1)) : 0),
+    profitableWindows,
+    winRatePct:
+      provided.winRatePct ?? (totalWindows > 0 ? Number(((profitableWindows / totalWindows) * 100).toFixed(1)) : 0),
+    worstReturnPct: provided.worstReturnPct ?? (totalWindows > 0 ? round2(Math.min(...returns)) : 0),
+    bestReturnPct: provided.bestReturnPct ?? (totalWindows > 0 ? round2(Math.max(...returns)) : 0),
+    medianReturnPct: provided.medianReturnPct ?? round2(computeMedian(returns)),
+    avgReturnPct: provided.avgReturnPct ?? round2(mean(returns)),
+    medianLumpReturnPct: provided.medianLumpReturnPct ?? round2(computeMedian(lumpReturns)),
+    bestSqueezePct: provided.bestSqueezePct ?? (totalWindows > 0 ? round2(Math.max(...squeezes)) : 0),
+    worstSqueezePct: provided.worstSqueezePct ?? (totalWindows > 0 ? round2(Math.min(...squeezes)) : 0),
+    avgSharpe: provided.avgSharpe ?? round2(mean(sharpes)),
+    minSharpe: provided.minSharpe ?? (totalWindows > 0 ? round2(Math.min(...sharpes)) : 0),
+    maxSharpe: provided.maxSharpe ?? (totalWindows > 0 ? round2(Math.max(...sharpes)) : 0),
+    avgDcaMaxDrawdownPct: provided.avgDcaMaxDrawdownPct ?? round2(mean(dcaDrawdowns)),
+    avgLumpMaxDrawdownPct: provided.avgLumpMaxDrawdownPct ?? round2(mean(lumpDrawdowns)),
+    worstMaxDrawdownPct: provided.worstMaxDrawdownPct ?? (totalWindows > 0 ? round2(Math.min(...dcaDrawdowns)) : 0),
+    worstWindow: provided.worstWindow ?? compactWindow(worstWindow),
+    bestWindow: provided.bestWindow ?? compactWindow(bestWindow),
+    bestSqueezeWindow: provided.bestSqueezeWindow ?? compactWindow(bestSqueezeWindow),
+  };
+}
+
+function sampleRollingWindowsForPrompt(windows, stats) {
+  if (windows.length <= 40) return windows.map(compactWindow);
+  const keepIndices = new Set([0, windows.length - 1]);
+  for (const w of [stats.bestWindow, stats.worstWindow, stats.bestSqueezeWindow]) {
+    if (w?.windowIndex) keepIndices.add(w.windowIndex - 1);
+  }
+  const stride = Math.ceil(windows.length / 32);
+  for (let i = 0; i < windows.length; i += stride) {
+    keepIndices.add(i);
+  }
+  return [...keepIndices]
+    .filter((i) => i >= 0 && i < windows.length)
+    .sort((a, b) => a - b)
+    .map((i) => compactWindow(windows[i]));
+}
+
+function fmtSignedPct(val) {
+  const n = round2(val);
+  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+}
+
+function computeRollingVerdict(rollingResults, stats = computeRollingStats(rollingResults)) {
+  const symbol = rollingResults?.symbol || 'BTC/USDT';
+  const rollingWindow = rollingResults?.rollingWindow || '3y';
+  const ddCushion = round2(Math.abs(stats.avgLumpMaxDrawdownPct) - Math.abs(stats.avgDcaMaxDrawdownPct));
+
+  let status = 'not_working';
+  let label = 'DCA Strategy Not Working';
+  if (stats.winRatePct >= 75 && stats.medianReturnPct > 0) {
+    status = 'working';
+    label = 'DCA Strategy Working';
+  } else if (stats.winRatePct >= 50 || stats.medianReturnPct > 0 || ddCushion > 0) {
+    status = 'mixed';
+    label = 'DCA Strategy Mixed / Conditional';
+  }
+
+  const cushionStr = `${ddCushion >= 0 ? `+${ddCushion}` : ddCushion} pts`;
+  let summary;
+  if (status === 'working') {
+    summary = `Across ${stats.totalWindows} rolling ${rollingWindow} windows on ${symbol}, DCA was profitable in ${stats.profitableWindows}/${stats.totalWindows} (${stats.winRatePct}%) windows with a ${fmtSignedPct(stats.medianReturnPct)} median return and ${cushionStr} average drawdown cushion vs. Lump-Sum, confirming DCA works consistently across market cycles.`;
+  } else if (status === 'mixed') {
+    summary = `Across ${stats.totalWindows} rolling ${rollingWindow} windows on ${symbol}, DCA was profitable in ${stats.profitableWindows}/${stats.totalWindows} (${stats.winRatePct}%) windows (median ${fmtSignedPct(stats.medianReturnPct)}, ${cushionStr} average drawdown cushion), showing conditional effectiveness depending on cycle timing.`;
+  } else {
+    summary = `Across ${stats.totalWindows} rolling ${rollingWindow} windows on ${symbol}, only ${stats.profitableWindows}/${stats.totalWindows} (${stats.winRatePct}%) windows finished positive (median ${fmtSignedPct(stats.medianReturnPct)}), showing this DCA configuration did not work reliably on ${symbol}.`;
+  }
+
+  return { status, label, symbol, summary };
+}
+
+function buildDeterministicRollingAnalysis(rollingResults) {
+  const stats = computeRollingStats(rollingResults);
+  const rollingWindow = rollingResults.rollingWindow || '3y';
+  const rollingStep = rollingResults.rollingStep || '1y';
+  const freq = rollingResults.freq || 'MS';
+  const amount = rollingResults.amount ?? 500;
+  const ddCushion = round2(Math.abs(stats.avgLumpMaxDrawdownPct) - Math.abs(stats.avgDcaMaxDrawdownPct));
+  const verdict = computeRollingVerdict(rollingResults, stats);
+
+  const formatHighlightRow = (label, win) =>
+    win
+      ? `| ${label} | ${win.period} | ${fmtSignedPct(win.totalReturnPct)} | ${fmtSignedPct(win.lumpSumReturnPct)} | ${fmtSignedPct(win.squeezePct)} | ${round2(win.dcaMaxDrawdownPct)}% | ${round2(win.sharpe).toFixed(2)} |`
+      : null;
+
+  const tableRows = [
+    `| Highlight | Period | DCA % | Lump-Sum % | Squeeze | Max DD | Sharpe |`,
+    `| --- | --- | ---: | ---: | ---: | ---: | ---: |`,
+    formatHighlightRow('Best DCA Window', stats.bestWindow),
+    formatHighlightRow('Worst DCA Window', stats.worstWindow),
+    formatHighlightRow('Best Squeeze Window', stats.bestSqueezeWindow),
+    `| All Windows (Median/Avg) | ${stats.totalWindows} × ${rollingWindow} | ${fmtSignedPct(stats.medianReturnPct)} (med) | ${fmtSignedPct(stats.medianLumpReturnPct)} (med) | ${fmtSignedPct(stats.bestSqueezePct)} (best) | ${stats.avgDcaMaxDrawdownPct}% (avg) | ${stats.avgSharpe.toFixed(2)} (avg) |`,
+  ].filter(Boolean);
+
+  const regimeText =
+    stats.dcaBeatLumpSum > 0 && stats.bestSqueezeWindow
+      ? `DCA outperformed Lump-Sum in **${stats.dcaBeatLumpSum}/${stats.totalWindows}** (${stats.dcaBeatLumpSumPct}%) windows, peaking in **${stats.bestSqueezeWindow.period}** (**${fmtSignedPct(stats.bestSqueezeWindow.squeezePct)}** Squeeze) where starting near a peak or drawdown favored staged entries.`
+      : `DCA trailed day-1 Lump-Sum across **${stats.totalWindows}/${stats.totalWindows}** windows (best Squeeze **${fmtSignedPct(stats.bestSqueezePct)}**) because upward trend drift rewarded immediate full exposure.`;
+
+  return [
+    ...tableRows,
+    ``,
+    `### 1. Consistency & Entry-Timing Resilience`,
+    `- **Profitable Win Rate (${rollingWindow} window, ${rollingStep} step, $${amount} ${freq}):** **${stats.profitableWindows}/${stats.totalWindows}** windows (**${stats.winRatePct}%**) finished in profit, removing single-date entry luck.`,
+    `- **Return Dispersion:** DCA returns spanned from **${fmtSignedPct(stats.worstReturnPct)}** (${stats.worstWindow?.period || 'weakest window'}) to **${fmtSignedPct(stats.bestReturnPct)}** (${stats.bestWindow?.period || 'strongest window'}).`,
+    `- **Median Benchmark:** Median DCA return was **${fmtSignedPct(stats.medianReturnPct)}** vs. median Lump-Sum return of **${fmtSignedPct(stats.medianLumpReturnPct)}**.`,
+    ``,
+    `### 2. DCA vs. Lump-Sum Across Market Regimes`,
+    `- **Regime Split:** ${regimeText}`,
+    `- **Cross-Cycle Drawdown Cushion:** Average DCA max drawdown was **${stats.avgDcaMaxDrawdownPct}%** (worst **${stats.worstMaxDrawdownPct}%**) vs. Lump-Sum average **${stats.avgLumpMaxDrawdownPct}%** (**${ddCushion >= 0 ? `+${ddCushion} pts` : `${ddCushion} pts`}** average cushion).`,
+    `- **Risk-Adjusted Stability:** Sharpe ranged from **${stats.minSharpe.toFixed(2)}** to **${stats.maxSharpe.toFixed(2)}** (average **${stats.avgSharpe.toFixed(2)}**).`,
+    ``,
+    `### 3. Actionable Rolling Experiments`,
+    `- **Test Horizon & Resolution:** Compare a **4y** halving-cycle window or switch the **Step** to **1m / 3m** to verify whether win rate holds across finer entry dates.`,
+    `- **Tune Cadence & Day-1 Exposure:** Test **Weekly (W)** vs. **Monthly (MS)** frequency, or add an **Initial Seed ($)** to capture early upward drift while preserving staged-entry protection.`,
+    ``,
+    `### 4. Summary & Conclusion`,
+    `- **Verdict (${verdict.symbol}):** **${verdict.label}**`,
+    `- ${verdict.summary}`,
   ].join('\n');
 }
 
 /**
- * Generates an AI quantitative analysis for an active backtest result using
- * the configured LLM_PROVIDER (gemini | llama) and LLM_TEMPERATURE, with deterministic fallback.
+ * Generates an AI quantitative analysis for an active backtest result (single or rolling)
+ * using the configured LLM_PROVIDER (gemini | llama) and LLM_TEMPERATURE, with deterministic fallback.
  */
-export async function analyzeBacktest({ result }) {
-  if (!result) {
-    const err = new Error('Backtest result is required for analysis.');
+export async function analyzeBacktest({ result, rollingResults } = {}) {
+  const isRolling = Boolean(
+    rollingResults && Array.isArray(rollingResults.windows) && rollingResults.windows.length > 0
+  );
+
+  if (!isRolling && !result) {
+    const err = new Error('Backtest result or rollingResults is required for analysis.');
     err.status = 400;
     throw err;
   }
 
   const cfg = getLlmConfig();
   const model = cfg.provider === 'llama' ? cfg.llamaModel : cfg.geminiModel;
-  const summaryPayload = {
-    symbol: result.symbol,
-    strategy: result.strategy || 'fixed',
-    initialCash: result.initialCash || 0,
-    amount: result.amount,
-    freq: result.freq,
-    startDate: result.startDate,
-    endDate: result.endDate,
-    totalInvested: result.totalInvested,
-    finalValue: result.finalValue,
-    totalPnl: result.totalPnl,
-    totalReturnPct: result.totalReturnPct,
-    lumpSumReturnPct: result.lumpSumReturnPct,
-    lumpSumFinalValue: result.lumpSumFinalValue,
-    squeezePct: result.squeezePct,
-    dollarSqueeze: result.dollarSqueeze,
-    sharpe: result.sharpe,
-    lumpSharpe: result.lumpSharpe,
-    sharpeSpread: result.sharpeSpread,
-    dcaVolPct: result.dcaVolPct,
-    lumpVolPct: result.lumpVolPct,
-    dcaMaxDrawdownPct: result.dcaMaxDrawdownPct,
-    lumpMaxDrawdownPct: result.lumpMaxDrawdownPct,
-    dcaTimeUnderWaterPct: result.dcaTimeUnderWaterPct,
-    lumpTimeUnderWaterPct: result.lumpTimeUnderWaterPct,
-    avgPrice: result.avgPrice,
-    finalPrice: result.finalPrice,
-    yearBreakdown: (result.yearBreakdown || []).map((y) => ({
-      year: y.year,
-      returnPct: y.returnPct,
-      pnl: y.pnl,
-    })),
-    comparison: result.comparison || null,
-  };
 
-  const ANALYSIS_SYSTEM_INSTRUCTION = [
-    'You are SatoshiDCA, a quantitative Bitcoin DCA portfolio analyst. Be concise, accurate, and strictly grounded in the provided JSON metrics.',
-    'Rules:',
-    '1. Only cite numbers present in the payload. Never invent specific trade dates, missed entries, or unprovided indicators.',
-    '2. Cite Dollar P&L, Avg Cost Basis vs. Final Price, Fixed vs. Smart Dip comparison, and notable years from yearBreakdown.',
-    '3. Note that sharpeSpread = sharpe - lumpSharpe: positive sharpeSpread means DCA beat Lump-Sum on risk-adjusted return.',
-    '4. Only recommend controls that exist in SatoshiDCA: "Initial Seed ($)" deployed on day 1, Frequency (D, W, MS, QS, YS), or Rolling Windows. Smart Dip (1.5x at >=20% drawdown, 2.0x at >=40% drawdown) is always run automatically and shown side-by-side in the comparison table—do NOT suggest switching to it manually.',
-    '5. Do NOT suggest TWAP, RSI triggers, or holding idle cash to fix a negative Squeeze. A negative Squeeze means day-1 Lump-Sum outperformed due to upward drift; closing it requires earlier deployment (higher Initial Seed) or evaluating DCA’s Drawdown/Volatility cushion.',
-  ].join(' ');
+  let systemInstruction;
+  let prompt;
+  let verdict;
 
-  const prompt = `Analyze this Bitcoin DCA backtest in Markdown. Start with a compact 3-row GFM Markdown comparison table (Fixed DCA | Smart Dip (1.5x/2x) | Lump-Sum (Baseline) with columns: Strategy, Invested, Final Value, Return %, Squeeze, Max DD, Sharpe), followed by 3 concise sections (### 1. Performance & Squeeze Verdict, ### 2. Risk & Drawdown Assessment, ### 3. Actionable Next Tweaks) with bullet points and bolded key numbers:\n${JSON.stringify(summaryPayload)}`;
+  if (isRolling) {
+    const stats = computeRollingStats(rollingResults);
+    verdict = computeRollingVerdict(rollingResults, stats);
+    const rollingPayload = {
+      mode: 'rolling',
+      symbol: rollingResults.symbol || 'BTC/USDT',
+      strategy: rollingResults.strategy || 'fixed',
+      initialCash: rollingResults.initialCash || 0,
+      amount: rollingResults.amount ?? rollingResults.windows[0]?.amount ?? 500,
+      freq: rollingResults.freq || rollingResults.windows[0]?.freq || 'MS',
+      rollingWindow: rollingResults.rollingWindow || '3y',
+      rollingStep: rollingResults.rollingStep || '1y',
+      summary: stats,
+      windows: sampleRollingWindowsForPrompt(rollingResults.windows, stats),
+    };
+
+    systemInstruction = [
+      'You are SatoshiDCA, a quantitative Bitcoin DCA portfolio analyst evaluating a rolling-window backtest. Be concise, accurate, and strictly grounded in the provided JSON metrics.',
+      'Rules:',
+      '1. Rolling mode measures strategy robustness and entry-timing luck across overlapping historical windows—focus on win rate, return dispersion (worst vs. best window), regime behavior (when DCA beats Lump-Sum vs. when Lump-Sum leads), and cross-cycle drawdown/Sharpe.',
+      '2. Only cite numbers, periods, and window stats present in the payload. Never invent trade dates or unprovided indicators.',
+      '3. Only recommend controls that exist in SatoshiDCA: rolling Window (6m, 1y, 2y, 3y, 4y), rolling Step (1m, 3m, 6m, 1y), Frequency (D, W, MS, QS, YS), or Initial Seed ($). Do NOT suggest switching to Smart Dip, TWAP, RSI triggers, or holding idle cash.',
+      '4. End with section "### 4. Summary & Conclusion" explicitly concluding whether the DCA strategy is Working, Mixed / Conditional, or Not Working for the investigated instrument (symbol), citing profitability/win rate, drawdown protection vs. Lump-Sum, and key trade-offs.',
+    ].join(' ');
+
+    prompt = `Analyze this rolling-window Bitcoin DCA backtest in Markdown. Start with a compact GFM Markdown highlight table (Best DCA Window | Worst DCA Window | Best Squeeze Window | All Windows (Median/Avg) with columns: Highlight, Period, DCA %, Lump-Sum %, Squeeze, Max DD, Sharpe), followed by 4 concise sections (### 1. Consistency & Entry-Timing Resilience, ### 2. DCA vs. Lump-Sum Across Market Regimes, ### 3. Actionable Rolling Experiments, ### 4. Summary & Conclusion) with bullet points and bolded key numbers:\n${JSON.stringify(rollingPayload)}`;
+  } else {
+    verdict = computeSingleVerdict(result);
+    const summaryPayload = {
+      symbol: result.symbol,
+      strategy: result.strategy || 'fixed',
+      initialCash: result.initialCash || 0,
+      amount: result.amount,
+      freq: result.freq,
+      startDate: result.startDate,
+      endDate: result.endDate,
+      totalInvested: result.totalInvested,
+      finalValue: result.finalValue,
+      totalPnl: result.totalPnl,
+      totalReturnPct: result.totalReturnPct,
+      lumpSumReturnPct: result.lumpSumReturnPct,
+      lumpSumFinalValue: result.lumpSumFinalValue,
+      squeezePct: result.squeezePct,
+      dollarSqueeze: result.dollarSqueeze,
+      sharpe: result.sharpe,
+      lumpSharpe: result.lumpSharpe,
+      sharpeSpread: result.sharpeSpread,
+      dcaVolPct: result.dcaVolPct,
+      lumpVolPct: result.lumpVolPct,
+      dcaMaxDrawdownPct: result.dcaMaxDrawdownPct,
+      lumpMaxDrawdownPct: result.lumpMaxDrawdownPct,
+      dcaTimeUnderWaterPct: result.dcaTimeUnderWaterPct,
+      lumpTimeUnderWaterPct: result.lumpTimeUnderWaterPct,
+      avgPrice: result.avgPrice,
+      finalPrice: result.finalPrice,
+      yearBreakdown: (result.yearBreakdown || []).map((y) => ({
+        year: y.year,
+        returnPct: y.returnPct,
+        pnl: y.pnl,
+      })),
+      comparison: result.comparison || null,
+    };
+
+    systemInstruction = [
+      'You are SatoshiDCA, a quantitative Bitcoin DCA portfolio analyst. Be concise, accurate, and strictly grounded in the provided JSON metrics.',
+      'Rules:',
+      '1. Only cite numbers present in the payload. Never invent specific trade dates, missed entries, or unprovided indicators.',
+      '2. Cite Dollar P&L, Avg Cost Basis vs. Final Price, Fixed vs. Smart Dip comparison, and notable years from yearBreakdown.',
+      '3. Note that sharpeSpread = sharpe - lumpSharpe: positive sharpeSpread means DCA beat Lump-Sum on risk-adjusted return.',
+      '4. Only recommend controls that exist in SatoshiDCA: "Initial Seed ($)" deployed on day 1, Frequency (D, W, MS, QS, YS), or Rolling Windows. Smart Dip (1.5x at >=20% drawdown, 2.0x at >=40% drawdown) is always run automatically and shown side-by-side in the comparison table—do NOT suggest switching to it manually.',
+      '5. Do NOT suggest TWAP, RSI triggers, or holding idle cash to fix a negative Squeeze. A negative Squeeze means day-1 Lump-Sum outperformed due to upward drift; closing it requires earlier deployment (higher Initial Seed) or evaluating DCA’s Drawdown/Volatility cushion.',
+      '6. End with section "### 4. Summary & Conclusion" explicitly concluding whether the DCA strategy is Working, Mixed / Conditional, or Not Working for the investigated instrument (symbol), citing profitability, drawdown protection vs. Lump-Sum, and trade-offs.',
+    ].join(' ');
+
+    prompt = `Analyze this Bitcoin DCA backtest in Markdown. Start with a compact 3-row GFM Markdown comparison table (Fixed DCA | Smart Dip (1.5x/2x) | Lump-Sum (Baseline) with columns: Strategy, Invested, Final Value, Return %, Squeeze, Max DD, Sharpe), followed by 4 concise sections (### 1. Performance & Squeeze Verdict, ### 2. Risk & Drawdown Assessment, ### 3. Actionable Next Tweaks, ### 4. Summary & Conclusion) with bullet points and bolded key numbers:\n${JSON.stringify(summaryPayload)}`;
+  }
 
   let analysis;
   let fallbackUsed = false;
@@ -596,7 +854,7 @@ export async function analyzeBacktest({ result }) {
           messages: [
             {
               role: 'system',
-              content: ANALYSIS_SYSTEM_INSTRUCTION,
+              content: systemInstruction,
             },
             { role: 'user', content: prompt },
           ],
@@ -616,7 +874,7 @@ export async function analyzeBacktest({ result }) {
         contents: prompt,
         config: {
           temperature: cfg.temperature,
-          systemInstruction: ANALYSIS_SYSTEM_INSTRUCTION,
+          systemInstruction,
         },
       });
       analysis = resp.text;
@@ -626,11 +884,14 @@ export async function analyzeBacktest({ result }) {
     fallbackUsed = true;
     fallbackReason = err.message;
     logger.warn({ err }, 'AI analysis fell back to deterministic output');
-    analysis = buildDeterministicAnalysis(result);
+    analysis = isRolling
+      ? buildDeterministicRollingAnalysis(rollingResults)
+      : buildDeterministicAnalysis(result);
   }
 
   return {
     analysis,
+    verdict,
     provider: cfg.provider,
     model,
     temperature: cfg.temperature,

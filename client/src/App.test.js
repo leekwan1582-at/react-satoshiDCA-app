@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   buildCsvContent,
   buildHtmlReport,
+  buildRollingCsvContent,
+  buildRollingHtmlReport,
   buildAnalysisMarkdown,
   buildAnalysisDoc,
 } from './utils/exportReport.js';
@@ -55,5 +57,77 @@ describe('SatoshiDCA export helpers', () => {
     const doc = buildAnalysisDoc(SAMPLE_RESULT, analysisData);
     expect(doc).toContain('xmlns:w="urn:schemas-microsoft-com:office:word"');
     expect(doc).toContain('<h3>1. Performance &amp; Squeeze Verdict</h3>');
+  });
+
+  it('builds rolling CSV, HTML, and rolling AI analysis exports', () => {
+    const rolling = {
+      symbol: 'BTC/USDT',
+      rollingWindow: '3y',
+      rollingStep: '1y',
+      freq: 'MS',
+      amount: 500,
+      summary: {
+        totalWindows: 2,
+        profitableWindows: 2,
+        winRatePct: 100,
+        dcaBeatLumpSum: 1,
+        medianReturnPct: 82.53,
+        worstReturnPct: 81.92,
+        bestReturnPct: 83.13,
+        bestSqueezePct: 50.03,
+      },
+      windows: [
+        {
+          windowIndex: 1,
+          period: '2017-08-17 → 2020-08-17',
+          totalReturnPct: 81.92,
+          lumpSumReturnPct: 186.6,
+          squeezePct: -104.68,
+          dcaMaxDrawdownPct: -42,
+          lumpMaxDrawdownPct: -80,
+          sharpe: 0.7,
+        },
+        {
+          windowIndex: 2,
+          period: '2021-08-17 → 2024-08-17',
+          totalReturnPct: 83.13,
+          lumpSumReturnPct: 33.1,
+          squeezePct: 50.03,
+          dcaMaxDrawdownPct: -35,
+          lumpMaxDrawdownPct: -72,
+          sharpe: 0.38,
+        },
+      ],
+    };
+
+    const csv = buildRollingCsvContent(rolling);
+    expect(csv).toContain('Window,Period,StartDate,EndDate,DCAReturnPct');
+    expect(csv).toContain('2021-08-17,2024-08-17,83.13,33.1,50.03');
+
+    const html = buildRollingHtmlReport(rolling);
+    expect(html).toContain('SatoshiDCA Rolling Windows Report');
+    expect(html).toContain('2017-08-17 → 2020-08-17');
+
+    const analysisData = {
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-lite',
+      temperature: 0.7,
+      verdict: {
+        status: 'working',
+        label: 'DCA Strategy Working',
+        symbol: 'BTC/USDT',
+        summary: '100% of windows finished profitable.',
+      },
+      analysis: '### 1. Consistency & Entry-Timing Resilience\n- **Win Rate:** 100%',
+    };
+    const md = buildAnalysisMarkdown(rolling, analysisData);
+    expect(md).toContain('# SatoshiDCA Rolling Model Analysis');
+    expect(md).toContain('**Rolling Window:** 3y');
+    expect(md).toContain('**Verdict:** DCA Strategy Working');
+
+    const doc = buildAnalysisDoc(rolling, analysisData);
+    expect(doc).toContain('SatoshiDCA Rolling Model Analysis');
+    expect(doc).toContain('Window:</strong> 3y (1y step, 2 windows)');
+    expect(doc).toContain('<strong>Verdict:</strong> DCA Strategy Working');
   });
 });

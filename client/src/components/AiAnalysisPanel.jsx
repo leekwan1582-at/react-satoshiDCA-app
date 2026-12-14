@@ -7,14 +7,30 @@ import {
   downloadTextFile,
 } from '../utils/exportReport.js';
 
-export default function AiAnalysisPanel({ result, analysisData, loading, error, onRunAnalysis }) {
+export default function AiAnalysisPanel({
+  mode = 'single',
+  result,
+  rollingResults,
+  analysisData,
+  loading,
+  error,
+  onRunAnalysis,
+}) {
   const [feedback, setFeedback] = useState(null); // 'good' | 'bad' | null
   const [copied, setCopied] = useState(false);
 
-  if (!result) {
+  const isRolling = mode === 'rolling';
+  const hasTarget = isRolling
+    ? Boolean(rollingResults && Array.isArray(rollingResults.windows) && rollingResults.windows.length > 0)
+    : Boolean(result);
+  const analysisTarget = isRolling ? rollingResults : result;
+
+  if (!hasTarget) {
     return (
       <div className="text-center text-body-secondary py-5">
-        Run a backtest first to generate an AI model analysis.
+        {isRolling
+          ? 'Run a rolling backtest first to generate an AI rolling analysis.'
+          : 'Run a backtest first to generate an AI model analysis.'}
       </div>
     );
   }
@@ -30,30 +46,37 @@ export default function AiAnalysisPanel({ result, analysisData, loading, error, 
     }
   };
 
+  const exportSuffix = isRolling
+    ? `rolling_analysis_${rollingResults.rollingWindow || '3y'}_${rollingResults.rollingStep || '1y'}`
+    : `analysis_${result.startDate}_${result.endDate}`;
+
   const handleExportMarkdown = () => {
-    const md = buildAnalysisMarkdown(result, analysisData);
+    const md = buildAnalysisMarkdown(analysisTarget, analysisData);
     downloadTextFile(
-      `satoshidca_analysis_${result.startDate}_${result.endDate}.md`,
+      `satoshidca_${exportSuffix}.md`,
       md,
       'text/markdown;charset=utf-8'
     );
   };
 
   const handleExportDocs = () => {
-    const doc = buildAnalysisDoc(result, analysisData);
+    const doc = buildAnalysisDoc(analysisTarget, analysisData);
     downloadTextFile(
-      `satoshidca_analysis_${result.startDate}_${result.endDate}.doc`,
+      `satoshidca_${exportSuffix}.doc`,
       doc,
       'application/msword;charset=utf-8'
     );
   };
+
+  const actionLabel = isRolling ? 'Analyze Rolling Windows' : 'Analyze Backtest';
 
   return (
     <div>
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div className="d-flex align-items-center gap-2 small">
           <span className="fw-semibold">
-            <i className="bi bi-stars text-primary me-1"></i>Model Analysis
+            <i className="bi bi-stars text-primary me-1"></i>
+            {isRolling ? 'Rolling Analysis' : 'Model Analysis'}
           </span>
           {analysisData && (
             <>
@@ -83,7 +106,7 @@ export default function AiAnalysisPanel({ result, analysisData, loading, error, 
           ) : (
             <>
               <i className="bi bi-magic me-1"></i>
-              {analysisData ? 'Regenerate Analysis' : 'Analyze Backtest'}
+              {analysisData ? 'Regenerate Analysis' : actionLabel}
             </>
           )}
         </button>
@@ -93,6 +116,55 @@ export default function AiAnalysisPanel({ result, analysisData, loading, error, 
 
       {analysisData ? (
         <div className="p-3 rounded bg-body-tertiary border">
+          {analysisData.verdict && (
+            <div
+              className={`alert ${
+                analysisData.verdict.status === 'working'
+                  ? 'alert-success'
+                  : analysisData.verdict.status === 'mixed'
+                    ? 'alert-warning'
+                    : 'alert-danger'
+              } py-2 px-3 mb-3 small`}
+              role="status"
+            >
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                <span className="fw-semibold">
+                  <i
+                    className={`bi ${
+                      analysisData.verdict.status === 'working'
+                        ? 'bi-check-circle-fill'
+                        : analysisData.verdict.status === 'mixed'
+                          ? 'bi-exclamation-triangle-fill'
+                          : 'bi-x-circle-fill'
+                    } me-1`}
+                  ></i>
+                  Summary / Conclusion
+                </span>
+                <div className="d-flex align-items-center gap-1">
+                  {analysisData.verdict.symbol && (
+                    <span className="badge text-bg-dark font-monospace">
+                      {analysisData.verdict.symbol}
+                    </span>
+                  )}
+                  <span
+                    className={`badge ${
+                      analysisData.verdict.status === 'working'
+                        ? 'text-bg-success'
+                        : analysisData.verdict.status === 'mixed'
+                          ? 'text-bg-warning'
+                          : 'text-bg-danger'
+                    }`}
+                  >
+                    {analysisData.verdict.label}
+                  </span>
+                </div>
+              </div>
+              {analysisData.verdict.summary && (
+                <div className="mb-0">{analysisData.verdict.summary}</div>
+              )}
+            </div>
+          )}
+
           <div className="small lh-base">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -173,8 +245,19 @@ export default function AiAnalysisPanel({ result, analysisData, loading, error, 
         </div>
       ) : (
         <div className="text-body-secondary small py-4 text-center border rounded bg-body-tertiary">
-          Click <strong>Analyze Backtest</strong> to have the configured <code>LLM_PROVIDER</code>{' '}
-          evaluate your Squeeze, Drawdown, Sharpe, and next strategy tweaks.
+          {isRolling ? (
+            <>
+              Click <strong>Analyze Rolling Windows</strong> to have the configured{' '}
+              <code>LLM_PROVIDER</code> evaluate entry-timing resilience, win rate, regime behavior,
+              and rolling tweaks.
+            </>
+          ) : (
+            <>
+              Click <strong>Analyze Backtest</strong> to have the configured{' '}
+              <code>LLM_PROVIDER</code> evaluate your Squeeze, Drawdown, Sharpe, and next strategy
+              tweaks.
+            </>
+          )}
         </div>
       )}
     </div>

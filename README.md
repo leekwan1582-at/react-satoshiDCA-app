@@ -248,6 +248,38 @@ erDiagram
 
 ---
 
+
+## AI Tool Calling
+
+SatoshiDCA uses **structured LLM function/tool calling** in [`server/services/aiService.js`](server/services/aiService.js) so natural-language chat prompts execute real quantitative backtests against MariaDB market candles instead of letting the LLM hallucinate numbers.
+
+### 1. Registered Tools (`TOOL_DECLARATIONS`)
+| Tool Name | Purpose | Key Arguments |
+|---|---|---|
+| `run_single_dca` | Runs a 3-way single-period DCA backtest (Fixed DCA vs. Smart Dip vs. Lump-Sum) | `amount`, `freq` (`D`, `W`, `MS`, `QS`, `YS`), `startDate`, `endDate` |
+| `run_rolling_dca` | Runs overlapping rolling-window backtests across historical cycles | `amount`, `freq`, `rollingWindow` (e.g. `3y`, `4y`), `rollingStep` (e.g. `1y`, `1m`) |
+| `explain_metrics` | Returns grounded definitions for `squeeze`, `sharpe`, `smart_dip`, or `drawdown` | `metricName` |
+
+### 2. Execution & Validation Flow (`POST /api/chat`)
+1. **Provider Selection:** `handleChat()` reads `LLM_PROVIDER` (`gemini` via `@google/genai` or `llama` via OpenAI-compatible `/v1/chat/completions` with `LLM_TIMEOUT_MS` timeout).
+2. **Tool Call & Argument Normalization:** When the model emits a tool call, `normalizeBacktestToolArgs()` validates and coerces `amount`, `freq`, ISO dates (`YYYY-MM-DD`), and rolling offsets (`^\d+[ym]$`) before `executeToolCall()` invokes `dcaService`.
+3. **Grounded Synthesis:** The exact JSON output from `dcaService` is passed back to the model as a tool response so the final natural-language reply cites only computed figures.
+4. **Deterministic Fallback:** If `GEMINI_API_KEY` is unset/placeholder or the local `llama` server is unreachable, `parsePromptFallback()` + `formatDeterministicReply()` parse the prompt locally and execute the same `executeToolCall()` pipeline with zero downtime.
+5. **Mode-Aware AI Analysis (`POST /api/chat/analyze`):** `analyzeBacktest()` evaluates either a single run (`{ result }`) or rolling windows (`{ rollingResults }`), returning structured Markdown plus a data-grounded **Summary / Conclusion** verdict (`DCA Strategy Working`, `DCA Strategy Mixed / Conditional`, or `DCA Strategy Not Working`).
+
+---
+
+## Market Data Seeding & Deterministic Mock Fixture (`seed.js`)
+
+SatoshiDCA populates `market_candles` (and powers offline unit/integration tests) via [`server/scripts/seed.js`](server/scripts/seed.js):
+
+1. **Live Exchange Fetch (`fetchCcxtCandles`):** When `npm run seed` runs, it first attempts to fetch daily (`1d`) `BTC/USDT` OHLCV candles from Binance starting `2017-01-01` using `ccxt` (with rate limiting enabled).
+2. **Offline Deterministic Fallback (`generateDeterministicMockCandles`):** If the CCXT API is unreachable, `seed.js` falls back to a cached JSON fixture or calls `generateDeterministicMockCandles()`, which synthesizes deterministic daily `BTC/USDT` candles from **`2015-01-01` to `2026-12-01`** using a fixed starting price (`$315.00`), daily drift (`0.00145`), and dual-frequency cyclical volatility (`Math.sin(dayIdx / 210) * 0.012 + Math.cos(dayIdx / 47) * 0.008`).
+3. **Idempotent Database Upsert (`upsertCandles`):** Candles are written transactionally into MariaDB (`market_candles`) using `ON DUPLICATE KEY UPDATE`, making re-seeding safe.
+4. **Zero-DB Test Fixture:** Server unit and route integration tests import `generateDeterministicMockCandles()` directly in memory—so `npm test` runs deterministically without requiring a live exchange connection or MariaDB.
+
+---
+
 ## Installation
 
 ### Prerequisites
